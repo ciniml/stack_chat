@@ -1,0 +1,44 @@
+menu "ATOM S3 BLE Mesh Configuration"
+
+config ATOM_LED_GPIO
+    int "WS2812 LED GPIO number"
+    default 35
+    help
+        GPIO connected to the on-board WS2812 RGB LED (M5Stack ATOM S3: GPIO 35).
+
+config ATOM_BUTTON_GPIO
+    int "Button GPIO number"
+    default 41
+    help
+        GPIO connected to the on-board button (M5Stack ATOM S3: GPIO 41, active-low).
+
+config ATOM_BUTTON_LONG_PRESS_MS
+    int "Long-press threshold (ms)"
+    default 2000
+    help
+        Press duration >= this value triggers a LongPress event (factory reset).
+
+config ATOM_VENDOR_CID
+    hex "Vendor Company ID (CID)"
+    default 0x02E5
+    help
+        Bluetooth SIG Company Identifier used for the vendor model.
+        0x02E5 = Espressif Inc.
+
+config ATOM_VENDOR_MODEL_ID_SERVER
+    hex "Vendor Model ID (server)"
+    default 0x0000
+
+config ATOM_VENDOR_MODEL_ID_CLIENT
+    hex "Vendor Model ID (client)"
+    default 0x0001
+
+config ATOM_VENDOR_PAYLOAD_MAX
+    int "Vendor model maximum payload (bytes)"
+    default 32
+    range 1 378
+    help
+        Maximum length of a single vendor payload. Must fit in a BLE Mesh
+        access PDU (<=380 bytes minus opcode).
+
+endmenu
