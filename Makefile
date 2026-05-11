@@ -65,11 +65,18 @@ reconfigure:
 size:
 	$(IDF) size
 
+# Sources to format: the project's own main/ plus the shared components/ at the
+# repo root. Per-project components/ are also covered if a project ever adds one.
+SOURCES_TO_FORMAT = $(wildcard \
+    $(PROJECT)/main/*.cpp $(PROJECT)/main/*.hpp \
+    $(PROJECT)/components/*/*.cpp $(PROJECT)/components/*/*.hpp \
+    components/*/*.cpp components/*/*.hpp)
+
 format:
-	clang-format -i $(wildcard $(PROJECT)/main/*.cpp $(PROJECT)/main/*.hpp)
+	clang-format -i $(SOURCES_TO_FORMAT)
 
 format-check:
-	clang-format --dry-run -Werror $(wildcard $(PROJECT)/main/*.cpp $(PROJECT)/main/*.hpp)
+	clang-format --dry-run -Werror $(SOURCES_TO_FORMAT)
 
 help:
 	@echo "Targets (PROJECT=$(PROJECT)):"

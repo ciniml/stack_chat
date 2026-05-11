@@ -1,20 +1,18 @@
 set(srcs
     "main.cpp"
-    "board.cpp"
-    "node_id.cpp"
-    "peer_table.cpp"
-    "ble_adv.cpp")
+    "board.cpp")
 
 idf_component_register(
     SRCS "${srcs}"
     INCLUDE_DIRS "."
     REQUIRES
         nvs_flash
-        bt
         driver
         esp_driver_gpio
         esp_driver_rmt
-        led_strip)
+        esp_timer
+        led_strip
+        stack_chat)
 
 target_compile_features(${COMPONENT_LIB} PUBLIC cxx_std_23)
 target_compile_options(${COMPONENT_LIB} PRIVATE
