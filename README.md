@@ -1,0 +1,1 @@
+components/stack_chat/README.md
