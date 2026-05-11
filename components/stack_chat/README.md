@@ -262,9 +262,9 @@ idf_component_register(
 
 ## 制約・注意事項
 
-- **NimBLE 専用**。同一ビルド内で Bluedroid と共存できない。
-  リポジトリ内の `ble_mesh/` サンプルは `set(COMPONENTS main)` で `stack_chat` を
-  ビルドから外している
+- **NimBLE 専用**。同一ビルド内で Bluedroid と共存できない (BLE Mesh など
+  Bluedroid を要求するスタックと同居させる場合は、プロジェクトの最上位 CMakeLists で
+  `set(COMPONENTS main)` 等を使って `stack_chat` をビルドから外す必要がある)
 - **Coded PHY の S=2 / S=8 は選べない**。ESP-IDF 6.0 の ESP32-S3 コントローラが
   BLE 5.2 の HCI V2 (Advertising Coding Selection) コマンドを実装していないため、
   デフォルト符号化 (実機では概ね S=8、最長距離) になる

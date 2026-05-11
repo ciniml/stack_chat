@@ -1,8 +1,8 @@
 # Convenience wrapper around idf.py for the projects in this repo.
 #
-# Set PROJECT to choose which subdirectory to build (default: ble_mesh).
+# Set PROJECT to choose which subdirectory to build (default: ble_adv).
 # Example:
-#   make PROJECT=ble_mesh build
+#   make PROJECT=ble_adv build
 #   make all                      # build + flash + monitor for PROJECT
 #
 # Usage:
@@ -23,7 +23,7 @@ SHELL := /bin/bash
 IDF_PATH ?= $(HOME)/esp-idf/6.0
 PORT     ?= /dev/ttyACM0
 TARGET   ?= esp32s3
-PROJECT  ?= ble_mesh
+PROJECT  ?= ble_adv
 
 # Run any idf.py invocation through a single shell so that export.sh and idf.py
 # share the same environment, and cd into the selected project directory.

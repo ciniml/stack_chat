@@ -265,8 +265,9 @@ A consumer of `stack_chat` needs `REQUIRES stack_chat std_compat` in its own
 ## Known limitations / gotchas
 
 - **NimBLE only.** Cannot coexist with the Bluedroid host in the same build —
-  do not try to combine with a BLE-Mesh project. The `ble_mesh/` sample in
-  this repo intentionally trims `stack_chat` out via `set(COMPONENTS main)`.
+  do not try to combine with a BLE-Mesh project. If you must share a repo with
+  a Bluedroid sample, trim `stack_chat` out of that project via
+  `set(COMPONENTS main)` in its top-level `CMakeLists.txt`.
 - **Coded PHY S=2 vs S=8 is not selectable** on the ESP32-S3 controller in
   ESP-IDF 6.0 (no HCI V2 support). The controller falls back to its default
   (typically S=8, max range).
