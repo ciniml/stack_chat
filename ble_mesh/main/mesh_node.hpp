@@ -17,9 +17,9 @@ struct InitConfig {
     std::function<void(uint8_t)> on_onoff_changed;
 };
 
-atom::expected<void, esp_err_t> init(InitConfig cfg);
-atom::expected<void, esp_err_t> publish_vendor(std::span<const uint8_t> payload);
-atom::expected<void, esp_err_t> factory_reset();
+std_compat::expected<void, esp_err_t> init(InitConfig cfg);
+std_compat::expected<void, esp_err_t> publish_vendor(std::span<const uint8_t> payload);
+std_compat::expected<void, esp_err_t> factory_reset();
 uint16_t primary_address();
 
 } // namespace atom::mesh

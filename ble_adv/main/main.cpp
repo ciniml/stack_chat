@@ -22,7 +22,7 @@ void init_nvs() {
     ESP_ERROR_CHECK(err);
 }
 
-void log_uuid(const char* label, std::span<const uint8_t, atom::adv::kNodeUuidLen> uuid) {
+void log_uuid(const char* label, std::span<const uint8_t, stack_chat::kNodeUuidLen> uuid) {
     ESP_LOGI(TAG, "%s: %02x %02x %02x %02x %02x %02x %02x %02x", label, uuid[0], uuid[1], uuid[2], uuid[3], uuid[4],
              uuid[5], uuid[6], uuid[7]);
 }
@@ -41,20 +41,20 @@ extern "C" void app_main() {
     atom::Board* board = *board_r;
     (void)board->set_led(atom::LedColor::Green);
 
-    auto node_r = atom::adv::NodeId::instance();
+    auto node_r = stack_chat::NodeId::instance();
     if (!node_r) {
         ESP_LOGE(TAG, "NodeId init failed: %d", node_r.error());
         return;
     }
-    atom::adv::NodeId* node = *node_r;
+    stack_chat::NodeId* node = *node_r;
     log_uuid("local uuid", node->uuid());
 
-    atom::adv::BleAdvConfig cfg{
-        .node_uuid = atom::adv::NodeUuid{},
+    stack_chat::BleAdvConfig cfg{
+        .node_uuid = stack_chat::NodeUuid{},
         .on_peer_event =
-            [board](const atom::adv::PeerInfo& peer, atom::adv::MsgType type, std::span<const uint8_t> text,
-                    atom::adv::PeerTable::ObserveResult result) {
-                using R = atom::adv::PeerTable::ObserveResult;
+            [board](const stack_chat::PeerInfo& peer, stack_chat::MsgType type, std::span<const uint8_t> text,
+                    stack_chat::PeerTable::ObserveResult result) {
+                using R = stack_chat::PeerTable::ObserveResult;
                 if (result == R::Ignored) {
                     return; // duplicate of a frame we already accepted
                 }
@@ -69,14 +69,14 @@ extern "C" void app_main() {
                              u[4], u[5], u[6], u[7], seq, peer.last_rssi_dbm);
                 }
                 switch (type) {
-                case atom::adv::MsgType::ButtonPress:
+                case stack_chat::MsgType::ButtonPress:
                     ESP_LOGI(TAG,
                              "rx ButtonPress%s from %02x%02x%02x%02x%02x%02x%02x%02x seq=%u rssi=%d len=%d \"%.*s\"",
                              recovered, u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7], seq, peer.last_rssi_dbm,
                              txt_len, txt_len, txt_ptr);
                     (void)board->blink_once(atom::LedColor::White, 150ms);
                     break;
-                case atom::adv::MsgType::RandomChat:
+                case stack_chat::MsgType::RandomChat:
                     ESP_LOGI(TAG,
                              "rx RandomChat%s from %02x%02x%02x%02x%02x%02x%02x%02x seq=%u rssi=%d len=%d \"%.*s\"",
                              recovered, u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7], seq, peer.last_rssi_dbm,
@@ -90,12 +90,12 @@ extern "C" void app_main() {
     };
     std::copy(node->uuid().begin(), node->uuid().end(), cfg.node_uuid.begin());
 
-    auto adv_r = atom::adv::BleAdv::init(std::move(cfg));
+    auto adv_r = stack_chat::BleAdv::init(std::move(cfg));
     if (!adv_r) {
         ESP_LOGE(TAG, "BleAdv init failed: %d", adv_r.error());
         return;
     }
-    atom::adv::BleAdv* adv = *adv_r;
+    stack_chat::BleAdv* adv = *adv_r;
 
     (void)board->set_led(atom::LedColor::Off);
 

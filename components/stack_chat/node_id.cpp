@@ -6,22 +6,22 @@
 #include "nvs.h"
 #include "nvs_flash.h"
 
-namespace atom::adv {
+namespace stack_chat {
 
 namespace {
 constexpr const char* TAG = "NODE_ID";
-constexpr const char* kNsName = "atom_adv";
+constexpr const char* kNsName = "stack_chat";
 constexpr const char* kKeyUuid = "node_uuid";
 } // namespace
 
-atom::expected<NodeId*, esp_err_t> NodeId::instance() {
+std_compat::expected<NodeId*, esp_err_t> NodeId::instance() {
     static NodeId s_inst;
     static bool s_loaded = false;
     if (s_loaded) {
         return &s_inst;
     }
     if (auto r = s_inst.load_or_generate(); !r) {
-        return atom::unexpected(r.error());
+        return std_compat::unexpected(r.error());
     }
     s_loaded = true;
     return &s_inst;
@@ -31,12 +31,12 @@ std::span<const uint8_t, kNodeUuidLen> NodeId::uuid() const {
     return std::span<const uint8_t, kNodeUuidLen>(m_uuid);
 }
 
-atom::expected<void, esp_err_t> NodeId::load_or_generate() {
+std_compat::expected<void, esp_err_t> NodeId::load_or_generate() {
     nvs_handle_t h;
     esp_err_t err = nvs_open(kNsName, NVS_READWRITE, &h);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "nvs_open failed: %d", err);
-        return atom::unexpected(err);
+        return std_compat::unexpected(err);
     }
 
     size_t size = m_uuid.size();
@@ -53,19 +53,19 @@ atom::expected<void, esp_err_t> NodeId::load_or_generate() {
     if (err != ESP_OK) {
         nvs_close(h);
         ESP_LOGE(TAG, "nvs_set_blob failed: %d", err);
-        return atom::unexpected(err);
+        return std_compat::unexpected(err);
     }
     err = nvs_commit(h);
     nvs_close(h);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "nvs_commit failed: %d", err);
-        return atom::unexpected(err);
+        return std_compat::unexpected(err);
     }
     ESP_LOGI(TAG, "generated new uuid");
     return {};
 }
 
-atom::expected<void, esp_err_t> NodeId::regenerate_and_restart() {
+std_compat::expected<void, esp_err_t> NodeId::regenerate_and_restart() {
     nvs_handle_t h;
     if (esp_err_t err = nvs_open(kNsName, NVS_READWRITE, &h); err == ESP_OK) {
         (void)nvs_erase_key(h, kKeyUuid);
@@ -76,4 +76,4 @@ atom::expected<void, esp_err_t> NodeId::regenerate_and_restart() {
     esp_restart();
 }
 
-} // namespace atom::adv
+} // namespace stack_chat

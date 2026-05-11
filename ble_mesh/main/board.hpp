@@ -27,10 +27,10 @@ using ButtonCallback = std::function<void(ButtonEvent)>;
 
 class Board {
 public:
-    static atom::expected<Board*, esp_err_t> instance();
+    static std_compat::expected<Board*, esp_err_t> instance();
 
-    atom::expected<void, esp_err_t> set_led(LedColor color);
-    atom::expected<void, esp_err_t> blink_once(LedColor color, std::chrono::milliseconds duration);
+    std_compat::expected<void, esp_err_t> set_led(LedColor color);
+    std_compat::expected<void, esp_err_t> blink_once(LedColor color, std::chrono::milliseconds duration);
 
     void set_button_callback(ButtonCallback cb);
 
@@ -39,7 +39,7 @@ public:
 
 private:
     Board() = default;
-    atom::expected<void, esp_err_t> init();
+    std_compat::expected<void, esp_err_t> init();
 
     static void button_task(void* arg);
 };

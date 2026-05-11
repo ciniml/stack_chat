@@ -9,7 +9,7 @@
 
 #include "node_id.hpp"
 
-namespace atom::adv {
+namespace stack_chat {
 
 inline constexpr uint16_t kCompanyId = 0x02E5; // Espressif
 inline constexpr uint8_t kMagic = 0xA7;
@@ -129,4 +129,4 @@ inline std::optional<Frame> parse_mfr_body(std::span<const uint8_t> body) {
     return f;
 }
 
-} // namespace atom::adv
+} // namespace stack_chat

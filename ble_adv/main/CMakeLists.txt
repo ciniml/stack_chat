@@ -6,7 +6,7 @@ idf_component_register(
     SRCS "${srcs}"
     INCLUDE_DIRS "."
     REQUIRES
-        atom_compat
+        std_compat
         nvs_flash
         driver
         esp_driver_gpio

@@ -7,7 +7,7 @@
 #include "node_id.hpp"
 #include "sdkconfig.h"
 
-namespace atom::adv {
+namespace stack_chat {
 
 struct PeerInfo {
     NodeUuid uuid{};
@@ -35,13 +35,13 @@ public:
     size_t size() const;
 
     // For diagnostics: copy out a snapshot.
-    std::array<PeerInfo, CONFIG_ATOM_PEER_TABLE_SIZE> snapshot() const;
+    std::array<PeerInfo, CONFIG_STACK_CHAT_PEER_TABLE_SIZE> snapshot() const;
 
 private:
     PeerInfo* find_slot(const NodeUuid& uuid);
     PeerInfo* evict_oldest();
 
-    std::array<PeerInfo, CONFIG_ATOM_PEER_TABLE_SIZE> m_peers{};
+    std::array<PeerInfo, CONFIG_STACK_CHAT_PEER_TABLE_SIZE> m_peers{};
 };
 
-} // namespace atom::adv
+} // namespace stack_chat

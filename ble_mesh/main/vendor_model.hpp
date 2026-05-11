@@ -39,7 +39,7 @@ public:
 
     // Publish via Vendor Client model. The client model's publish address must be
     // configured (e.g. to a group or 0xFFFF) by the provisioner before this works.
-    atom::expected<void, esp_err_t> publish(std::span<const uint8_t> payload);
+    std_compat::expected<void, esp_err_t> publish(std::span<const uint8_t> payload);
 
     // Dispatch a received vendor message to the receive callback.
     void dispatch_recv(uint16_t src_addr, std::span<const uint8_t> payload);

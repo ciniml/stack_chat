@@ -2,7 +2,7 @@
 // actually use across this repo. Only the operations exercised by the current
 // code are implemented:
 //
-//   - construction from a value or from atom::unexpected(err)
+//   - construction from a value or from std_compat::unexpected(err)
 //   - operator bool / has_value
 //   - operator* / operator-> for the success value
 //   - error() to read the failure code
@@ -16,7 +16,7 @@
 #include <type_traits>
 #include <utility>
 
-namespace atom {
+namespace std_compat {
 
 template <typename E>
 class unexpected {
@@ -35,8 +35,10 @@ unexpected(E) -> unexpected<E>;
 
 template <typename T, typename E>
 class expected {
-    static_assert(std::is_trivially_destructible_v<T>, "atom::expected<T,E> requires T to be trivially destructible");
-    static_assert(std::is_trivially_destructible_v<E>, "atom::expected<T,E> requires E to be trivially destructible");
+    static_assert(std::is_trivially_destructible_v<T>,
+                  "std_compat::expected<T,E> requires T to be trivially destructible");
+    static_assert(std::is_trivially_destructible_v<E>,
+                  "std_compat::expected<T,E> requires E to be trivially destructible");
 
 public:
     constexpr expected(const T& value) noexcept : m_has_value(true), m_value(value) {}
@@ -81,7 +83,7 @@ private:
 template <typename E>
 class expected<void, E> {
     static_assert(std::is_trivially_destructible_v<E>,
-                  "atom::expected<void,E> requires E to be trivially destructible");
+                  "std_compat::expected<void,E> requires E to be trivially destructible");
 
 public:
     constexpr expected() noexcept : m_has_value(true), m_error{} {}
@@ -106,4 +108,4 @@ private:
     E m_error;
 };
 
-} // namespace atom
+} // namespace std_compat

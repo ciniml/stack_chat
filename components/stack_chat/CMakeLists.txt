@@ -5,7 +5,7 @@ idf_component_register(
         "peer_table.cpp"
     INCLUDE_DIRS "."
     REQUIRES
-        atom_compat
+        std_compat
     PRIV_REQUIRES
         bt
         nvs_flash

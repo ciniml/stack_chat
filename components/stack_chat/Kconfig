@@ -1,21 +1,21 @@
 menu "Stack Chat (BLE encounter gossip)"
 
-config ATOM_PEER_TABLE_SIZE
+config STACK_CHAT_PEER_TABLE_SIZE
     int "Peer table capacity"
     default 32
     range 4 256
 
-config ATOM_PEER_TIMEOUT_MS
+config STACK_CHAT_PEER_TIMEOUT_MS
     int "Peer entry timeout (ms)"
     default 90000
     range 1000 600000
     help
         Drop a peer entry if no advertisement is heard for this long. Should
-        be greater than ATOM_RANDOM_CHAT_MAX_MS plus some margin so peers
+        be greater than STACK_CHAT_RANDOM_MAX_MS plus some margin so peers
         don't disappear during a single quiet interval. Used as the boot
         default; can be overridden at runtime via BleAdv::set_peer_timeout().
 
-config ATOM_RANDOM_CHAT_MIN_MS
+config STACK_CHAT_RANDOM_MIN_MS
     int "Random chat interval minimum (ms)"
     default 10000
     range 1000 600000
@@ -24,13 +24,13 @@ config ATOM_RANDOM_CHAT_MIN_MS
         Used as the boot default; can be overridden at runtime via
         BleAdv::set_random_chat_range().
 
-config ATOM_RANDOM_CHAT_MAX_MS
+config STACK_CHAT_RANDOM_MAX_MS
     int "Random chat interval maximum (ms)"
     default 60000
     range 1000 600000
     help
         Upper bound of the random delay between automatic chat messages.
-        Must be >= ATOM_RANDOM_CHAT_MIN_MS. Used as the boot default; can
+        Must be >= STACK_CHAT_RANDOM_MIN_MS. Used as the boot default; can
         be overridden at runtime via BleAdv::set_random_chat_range().
 
 endmenu

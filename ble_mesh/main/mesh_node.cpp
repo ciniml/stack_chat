@@ -185,7 +185,7 @@ void on_custom_model_event(esp_ble_mesh_model_cb_event_t event, esp_ble_mesh_mod
 
 } // namespace
 
-atom::expected<void, esp_err_t> init(InitConfig cfg) {
+std_compat::expected<void, esp_err_t> init(InitConfig cfg) {
     g_cfg = std::move(cfg);
 
     VendorModel::instance().set_receive_callback(g_cfg.on_vendor_recv);
@@ -199,28 +199,28 @@ atom::expected<void, esp_err_t> init(InitConfig cfg) {
 
     if (auto err = esp_ble_mesh_init(&g_provision, &g_composition); err != ESP_OK) {
         ESP_LOGE(TAG, "esp_ble_mesh_init failed: %d", err);
-        return atom::unexpected(err);
+        return std_compat::unexpected(err);
     }
     if (auto err = esp_ble_mesh_node_prov_enable(
             static_cast<esp_ble_mesh_prov_bearer_t>(ESP_BLE_MESH_PROV_ADV | ESP_BLE_MESH_PROV_GATT));
         err != ESP_OK) {
         ESP_LOGE(TAG, "node_prov_enable failed: %d", err);
-        return atom::unexpected(err);
+        return std_compat::unexpected(err);
     }
 
     ESP_LOGI(TAG, "BLE Mesh Node initialized");
     return {};
 }
 
-atom::expected<void, esp_err_t> publish_vendor(std::span<const uint8_t> payload) {
+std_compat::expected<void, esp_err_t> publish_vendor(std::span<const uint8_t> payload) {
     return VendorModel::instance().publish(payload);
 }
 
-atom::expected<void, esp_err_t> factory_reset() {
+std_compat::expected<void, esp_err_t> factory_reset() {
     ESP_LOGW(TAG, "factory reset requested");
     if (auto err = esp_ble_mesh_node_local_reset(); err != ESP_OK) {
         ESP_LOGE(TAG, "node_local_reset failed: %d", err);
-        return atom::unexpected(err);
+        return std_compat::unexpected(err);
     }
     // Give the stack a moment to persist reset state, then restart.
     vTaskDelay(pdMS_TO_TICKS(200));

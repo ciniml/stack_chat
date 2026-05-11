@@ -12,7 +12,7 @@
 #include "node_id.hpp"
 #include "peer_table.hpp"
 
-namespace atom::adv {
+namespace stack_chat {
 
 // Receiver callback. `text` is a view into the on-wire text payload (UTF-8,
 // not null-terminated). Valid only for the duration of the callback; copy
@@ -27,10 +27,10 @@ struct BleAdvConfig {
 
 class BleAdv {
 public:
-    static atom::expected<BleAdv*, esp_err_t> init(BleAdvConfig cfg);
+    static std_compat::expected<BleAdv*, esp_err_t> init(BleAdvConfig cfg);
 
     // Trigger a button-press burst. Safe to call from any task.
-    atom::expected<void, esp_err_t> send_button_press();
+    std_compat::expected<void, esp_err_t> send_button_press();
 
     // Random-chat scheduling window. Each scheduled chat picks a uniform random
     // delay from [min, max] ms. Values are clamped to [1, 600000] ms; if the
@@ -52,4 +52,4 @@ private:
     BleAdv() = default;
 };
 
-} // namespace atom::adv
+} // namespace stack_chat

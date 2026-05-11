@@ -2,7 +2,7 @@
 
 #include "esp_timer.h"
 
-namespace atom::adv {
+namespace stack_chat {
 
 PeerInfo* PeerTable::find_slot(const NodeUuid& uuid) {
     for (auto& p : m_peers) {
@@ -98,8 +98,8 @@ size_t PeerTable::size() const {
     return n;
 }
 
-std::array<PeerInfo, CONFIG_ATOM_PEER_TABLE_SIZE> PeerTable::snapshot() const {
+std::array<PeerInfo, CONFIG_STACK_CHAT_PEER_TABLE_SIZE> PeerTable::snapshot() const {
     return m_peers;
 }
 
-} // namespace atom::adv
+} // namespace stack_chat

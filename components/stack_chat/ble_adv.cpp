@@ -22,7 +22,7 @@
 
 #include "sdkconfig.h"
 
-namespace atom::adv {
+namespace stack_chat {
 
 namespace {
 
@@ -43,9 +43,9 @@ TaskHandle_t g_tx_task_handle = nullptr;
 // Tunable scheduling parameters. Initialized from Kconfig defaults at startup
 // and can be updated at runtime via BleAdv::set_*. Read with relaxed atomics
 // since each value is independent and we don't need cross-field ordering.
-std::atomic<uint32_t> g_random_min_ms{CONFIG_ATOM_RANDOM_CHAT_MIN_MS};
-std::atomic<uint32_t> g_random_max_ms{CONFIG_ATOM_RANDOM_CHAT_MAX_MS};
-std::atomic<uint32_t> g_peer_timeout_ms{CONFIG_ATOM_PEER_TIMEOUT_MS};
+std::atomic<uint32_t> g_random_min_ms{CONFIG_STACK_CHAT_RANDOM_MIN_MS};
+std::atomic<uint32_t> g_random_max_ms{CONFIG_STACK_CHAT_RANDOM_MAX_MS};
+std::atomic<uint32_t> g_peer_timeout_ms{CONFIG_STACK_CHAT_PEER_TIMEOUT_MS};
 
 // Rolling history. `g_current_ad` is what kInstCurrent is broadcasting right now.
 // `g_previous_ad` is what we used to broadcast — promoted to kInstPrevious so a
@@ -69,21 +69,21 @@ struct os_mbuf* make_mbuf(const std::array<uint8_t, kMaxAdLen>& bytes, size_t le
 
 // Load `ad` as the advertising data for `instance`. Caller already verified the
 // instance was previously configured via ble_gap_ext_adv_configure().
-atom::expected<void, esp_err_t> set_instance_data(uint8_t instance, const PackedAd& ad) {
+std_compat::expected<void, esp_err_t> set_instance_data(uint8_t instance, const PackedAd& ad) {
     struct os_mbuf* m = make_mbuf(ad.bytes, ad.len);
     if (m == nullptr) {
-        return atom::unexpected(ESP_ERR_NO_MEM);
+        return std_compat::unexpected(ESP_ERR_NO_MEM);
     }
     if (int rc = ble_gap_ext_adv_set_data(instance, m); rc != 0) {
         ESP_LOGW(TAG, "ext_adv_set_data inst=%u rc=%d", instance, rc);
-        return atom::unexpected(ESP_FAIL);
+        return std_compat::unexpected(ESP_FAIL);
     }
     return {};
 }
 
 // On success, returns the seq# we just used. The seq# advances on every
 // push_adv_data() call, regardless of MsgType.
-atom::expected<uint32_t, esp_err_t> push_adv_data(MsgType type, std::span<const uint8_t> text = {}) {
+std_compat::expected<uint32_t, esp_err_t> push_adv_data(MsgType type, std::span<const uint8_t> text = {}) {
     const uint32_t seq = g_seq.fetch_add(1, std::memory_order_relaxed) + 1;
 
     // Rotate history: current → previous, new → current.
@@ -94,12 +94,12 @@ atom::expected<uint32_t, esp_err_t> push_adv_data(MsgType type, std::span<const 
     g_current_ad = pack_ad(type, seq, g_cfg.node_uuid, text);
 
     if (auto r = set_instance_data(kInstCurrent, g_current_ad); !r) {
-        return atom::unexpected(r.error());
+        return std_compat::unexpected(r.error());
     }
 
     if (g_has_previous) {
         if (auto r = set_instance_data(kInstPrevious, g_previous_ad); !r) {
-            return atom::unexpected(r.error());
+            return std_compat::unexpected(r.error());
         }
         // Lazily start instance 1 once we actually have something to put on it.
         if (!g_prev_instance_running) {
@@ -388,18 +388,18 @@ void tx_task(void* /*arg*/) {
 
 } // namespace
 
-atom::expected<BleAdv*, esp_err_t> BleAdv::init(BleAdvConfig cfg) {
+std_compat::expected<BleAdv*, esp_err_t> BleAdv::init(BleAdvConfig cfg) {
     g_cfg = std::move(cfg);
 
     g_peer_mutex = xSemaphoreCreateMutex();
     g_button_signal = xSemaphoreCreateBinary();
     if (g_peer_mutex == nullptr || g_button_signal == nullptr) {
-        return atom::unexpected(ESP_ERR_NO_MEM);
+        return std_compat::unexpected(ESP_ERR_NO_MEM);
     }
 
     if (auto err = nimble_port_init(); err != ESP_OK) {
         ESP_LOGE(TAG, "nimble_port_init: %d", err);
-        return atom::unexpected(err);
+        return std_compat::unexpected(err);
     }
 
     ble_hs_cfg.sync_cb = on_host_sync;
@@ -408,16 +408,16 @@ atom::expected<BleAdv*, esp_err_t> BleAdv::init(BleAdvConfig cfg) {
     nimble_port_freertos_init(nimble_host_task);
 
     if (xTaskCreate(tx_task, "atom_adv_tx", 4096, nullptr, 4, &g_tx_task_handle) != pdPASS) {
-        return atom::unexpected(ESP_ERR_NO_MEM);
+        return std_compat::unexpected(ESP_ERR_NO_MEM);
     }
 
     static BleAdv s_inst;
     return &s_inst;
 }
 
-atom::expected<void, esp_err_t> BleAdv::send_button_press() {
+std_compat::expected<void, esp_err_t> BleAdv::send_button_press() {
     if (g_button_signal == nullptr) {
-        return atom::unexpected(ESP_ERR_INVALID_STATE);
+        return std_compat::unexpected(ESP_ERR_INVALID_STATE);
     }
     xSemaphoreGive(g_button_signal);
     return {};
@@ -466,4 +466,4 @@ std::chrono::milliseconds BleAdv::peer_timeout() const {
     return std::chrono::milliseconds(g_peer_timeout_ms.load(std::memory_order_relaxed));
 }
 
-} // namespace atom::adv
+} // namespace stack_chat

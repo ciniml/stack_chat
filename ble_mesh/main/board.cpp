@@ -45,7 +45,7 @@ void IRAM_ATTR button_isr(void* /*arg*/) {
     }
 }
 
-atom::expected<void, esp_err_t> init_led() {
+std_compat::expected<void, esp_err_t> init_led() {
     led_strip_config_t strip_cfg{};
     strip_cfg.strip_gpio_num = kLedGpio;
     strip_cfg.max_leds = 1;
@@ -61,10 +61,10 @@ atom::expected<void, esp_err_t> init_led() {
 
     if (auto err = led_strip_new_rmt_device(&strip_cfg, &rmt_cfg, &g_strip); err != ESP_OK) {
         ESP_LOGE(TAG, "led_strip_new_rmt_device failed: %d", err);
-        return atom::unexpected(err);
+        return std_compat::unexpected(err);
     }
     if (auto err = led_strip_clear(g_strip); err != ESP_OK) {
-        return atom::unexpected(err);
+        return std_compat::unexpected(err);
     }
     return {};
 }
@@ -109,26 +109,26 @@ void Board::button_task(void* /*arg*/) {
     }
 }
 
-atom::expected<Board*, esp_err_t> Board::instance() {
+std_compat::expected<Board*, esp_err_t> Board::instance() {
     static Board s_board;
     if (g_initialized.load(std::memory_order_acquire)) {
         return &s_board;
     }
     if (auto r = s_board.init(); !r) {
-        return atom::unexpected(r.error());
+        return std_compat::unexpected(r.error());
     }
     g_initialized.store(true, std::memory_order_release);
     return &s_board;
 }
 
-atom::expected<void, esp_err_t> Board::init() {
+std_compat::expected<void, esp_err_t> Board::init() {
     if (auto r = init_led(); !r) {
         return r;
     }
 
     g_button_evt_q = xQueueCreate(8, sizeof(ButtonEdge));
     if (g_button_evt_q == nullptr) {
-        return atom::unexpected(ESP_ERR_NO_MEM);
+        return std_compat::unexpected(ESP_ERR_NO_MEM);
     }
 
     gpio_config_t io{};
@@ -138,39 +138,39 @@ atom::expected<void, esp_err_t> Board::init() {
     io.pull_down_en = GPIO_PULLDOWN_DISABLE;
     io.intr_type = GPIO_INTR_ANYEDGE;
     if (auto err = gpio_config(&io); err != ESP_OK) {
-        return atom::unexpected(err);
+        return std_compat::unexpected(err);
     }
     if (auto err = gpio_install_isr_service(0); err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
-        return atom::unexpected(err);
+        return std_compat::unexpected(err);
     }
     if (auto err = gpio_isr_handler_add(kButtonGpio, button_isr, nullptr); err != ESP_OK) {
-        return atom::unexpected(err);
+        return std_compat::unexpected(err);
     }
 
     if (xTaskCreate(&Board::button_task, "atom_button", 3072, nullptr, 5, &g_button_task) != pdPASS) {
-        return atom::unexpected(ESP_ERR_NO_MEM);
+        return std_compat::unexpected(ESP_ERR_NO_MEM);
     }
     return {};
 }
 
-atom::expected<void, esp_err_t> Board::set_led(LedColor color) {
+std_compat::expected<void, esp_err_t> Board::set_led(LedColor color) {
     if (g_strip == nullptr) {
-        return atom::unexpected(ESP_ERR_INVALID_STATE);
+        return std_compat::unexpected(ESP_ERR_INVALID_STATE);
     }
     const uint32_t raw = static_cast<uint32_t>(color);
     const uint8_t r = (raw >> 16) & 0xFF;
     const uint8_t g = (raw >> 8) & 0xFF;
     const uint8_t b = raw & 0xFF;
     if (auto err = led_strip_set_pixel(g_strip, 0, r, g, b); err != ESP_OK) {
-        return atom::unexpected(err);
+        return std_compat::unexpected(err);
     }
     if (auto err = led_strip_refresh(g_strip); err != ESP_OK) {
-        return atom::unexpected(err);
+        return std_compat::unexpected(err);
     }
     return {};
 }
 
-atom::expected<void, esp_err_t> Board::blink_once(LedColor color, std::chrono::milliseconds duration) {
+std_compat::expected<void, esp_err_t> Board::blink_once(LedColor color, std::chrono::milliseconds duration) {
     if (auto r = set_led(color); !r) {
         return r;
     }
