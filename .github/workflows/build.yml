@@ -1,0 +1,36 @@
+name: Build examples
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["**"]
+    paths-ignore:
+      - "**.md"
+      - "LICENSE"
+  pull_request:
+    paths-ignore:
+      - "**.md"
+      - "LICENSE"
+
+jobs:
+  build:
+    name: Build (IDF ${{ matrix.idf_version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        idf_version:
+          - release-v5.4
+          - release-v6.0
+        target:
+          - esp32s3
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build examples/ble_adv with ESP-IDF ${{ matrix.idf_version }}
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: ${{ matrix.idf_version }}
+          target: ${{ matrix.target }}
+          path: examples/ble_adv
