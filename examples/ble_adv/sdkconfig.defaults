@@ -5,7 +5,7 @@ CONFIG_BT_NIMBLE_ENABLED=y
 # BLE 5.0 + Extended Advertising
 CONFIG_BT_NIMBLE_EXT_ADV=y
 CONFIG_BT_NIMBLE_50_FEATURE_SUPPORT=y
-CONFIG_BT_NIMBLE_MAX_EXT_ADV_INSTANCES=2
+CONFIG_BT_NIMBLE_MAX_EXT_ADV_INSTANCES=3
 
 # NOTE: BLE 5.2 "Advertising Coding Selection" (LE Set Extended Advertising
 # Parameters V2 HCI command) is *not* supported by the ESP32-S3 BLE controller

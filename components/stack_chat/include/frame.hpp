@@ -69,6 +69,21 @@ inline std::string_view message_at(uint8_t idx) {
     return kMessages[idx < kMessageCount ? idx : 0];
 }
 
+// FNV-1a 32-bit hash. Used to dedup Hello frames by text payload — Hello is
+// re-broadcast continuously, so receivers want to fire the application
+// callback only when the content actually changes. The offset basis and prime
+// follow the canonical FNV-1a constants.
+inline uint32_t fnv1a32(std::span<const uint8_t> data) {
+    constexpr uint32_t kFnvOffset = 0x811C9DC5u;
+    constexpr uint32_t kFnvPrime = 0x01000193u;
+    uint32_t h = kFnvOffset;
+    for (uint8_t b : data) {
+        h ^= b;
+        h *= kFnvPrime;
+    }
+    return h;
+}
+
 // Packed AD entry (LEN + TYPE + frame). `len` is the total bytes used.
 struct PackedAd {
     std::array<uint8_t, kMaxAdLen> bytes{};

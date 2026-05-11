@@ -27,13 +27,20 @@ namespace stack_chat {
 namespace {
 
 constexpr const char* TAG = "BLE_ADV";
-constexpr uint8_t kInstCurrent = 0;  // newest frame
-constexpr uint8_t kInstPrevious = 1; // one-back history; lets receivers recover a missed burst
+constexpr uint8_t kInstCurrent = 0;  // newest RandomChat frame
+constexpr uint8_t kInstPrevious = 1; // one-back RandomChat history; lets receivers recover a missed burst
+constexpr uint8_t kInstHello = 2;    // dedicated continuous Hello beacon
 
 BleAdvConfig g_cfg{};
 PeerTable g_peer_table;
 SemaphoreHandle_t g_peer_mutex = nullptr;
-SemaphoreHandle_t g_hello_signal = nullptr;
+// tx_task wakes on this whenever there are pending API-triggered actions.
+// The actual actions to perform are in g_pending_actions (bitmap), so multiple
+// rapid send_* calls collapse safely onto a single binary semaphore.
+SemaphoreHandle_t g_action_signal = nullptr;
+constexpr uint32_t kActionHelloRotate = 1u << 0;
+constexpr uint32_t kActionRandomChat = 1u << 1;
+std::atomic<uint32_t> g_pending_actions = 0;
 std::atomic<uint32_t> g_seq = 0;
 std::atomic<bool> g_adv_started = false;
 bool g_prev_instance_running = false;
@@ -53,6 +60,12 @@ std::atomic<uint32_t> g_peer_timeout_ms{CONFIG_STACK_CHAT_PEER_TIMEOUT_MS};
 PackedAd g_current_ad{};
 PackedAd g_previous_ad{};
 bool g_has_previous = false;
+
+// Hello beacon: a fresh frame is packed at boot (and on each send_hello())
+// and left on kInstHello. The seq field on the wire is always 0 — receivers
+// dedup Hello by the FNV-1a hash of the text payload, not by seq.
+PackedAd g_hello_ad{};
+uint8_t g_last_hello_idx = 0xFF;
 
 // Pack `bytes[0..len]` into a fresh mbuf chain (NimBLE takes ownership on success).
 struct os_mbuf* make_mbuf(const std::array<uint8_t, kMaxAdLen>& bytes, size_t len) {
@@ -118,6 +131,29 @@ std::string_view pick_random_message() {
     return kMessages[esp_random() % kMessageCount];
 }
 
+// Pick a Hello message that differs from the previous pick so the receiver's
+// hash-based dedup actually fires after each rotation.
+std::string_view pick_next_hello_message() {
+    uint8_t idx;
+    if (kMessageCount <= 1) {
+        idx = 0;
+    } else {
+        do {
+            idx = static_cast<uint8_t>(esp_random() % kMessageCount);
+        } while (idx == g_last_hello_idx);
+    }
+    g_last_hello_idx = idx;
+    return kMessages[idx];
+}
+
+// Pack and load a fresh Hello frame on kInstHello. seq is fixed at 0 because
+// Hello is dedup'd by text hash, not by sequence number.
+std_compat::expected<void, esp_err_t> push_hello_data(std::string_view text) {
+    std::span<const uint8_t> bytes(reinterpret_cast<const uint8_t*>(text.data()), text.size());
+    g_hello_ad = pack_ad(MsgType::Hello, /*seq=*/0, g_cfg.node_uuid, bytes);
+    return set_instance_data(kInstHello, g_hello_ad);
+}
+
 // Random delay in microseconds, uniformly in [min_ms, max_ms].
 int64_t random_chat_delay_us() {
     const uint32_t lo = g_random_min_ms.load(std::memory_order_relaxed);
@@ -171,10 +207,16 @@ int gap_event_cb(struct ble_gap_event* event, void* /*arg*/) {
     PeerTable::ObserveResult result;
     PeerInfo snapshot{};
     if (xSemaphoreTake(g_peer_mutex, portMAX_DELAY) == pdTRUE) {
-        result = g_peer_table.observe(f.uuid, f.seq, d.rssi);
-        // Build a PeerInfo snapshot for the callback.
+        if (f.type == MsgType::Hello) {
+            const uint32_t hash = fnv1a32(f.text);
+            result = g_peer_table.observe_hello(f.uuid, hash, d.rssi);
+            snapshot.hello_hash = hash;
+            snapshot.has_hello = true;
+        } else {
+            result = g_peer_table.observe(f.uuid, f.seq, d.rssi);
+            snapshot.last_seq = f.seq;
+        }
         snapshot.uuid = f.uuid;
-        snapshot.last_seq = f.seq;
         snapshot.last_seen_us = esp_timer_get_time();
         snapshot.last_rssi_dbm = d.rssi;
         snapshot.in_use = true;
@@ -260,13 +302,16 @@ int configure_instance(uint8_t instance, uint8_t sid) {
 }
 
 void start_ext_adv() {
-    // Configure both instances upfront. Instance 1 (previous) won't actually
-    // transmit until the first push_adv_data rotation produces a "previous"
-    // frame to populate it with.
+    // Configure all three instances upfront. Instance 1 (previous) won't
+    // actually transmit until the first push_adv_data rotation populates it;
+    // instances 0 (current) and 2 (hello) start right away.
     if (configure_instance(kInstCurrent, /*sid=*/0) != 0) {
         return;
     }
     if (configure_instance(kInstPrevious, /*sid=*/1) != 0) {
+        return;
+    }
+    if (configure_instance(kInstHello, /*sid=*/2) != 0) {
         return;
     }
 
@@ -285,13 +330,29 @@ void start_ext_adv() {
                  static_cast<unsigned>(msg.size()), static_cast<int>(msg.size()), msg.data());
     }
 
+    // Seed and start the Hello beacon. The controller will keep re-broadcasting
+    // this frame at the configured adv interval until send_hello() swaps it.
+    {
+        const auto msg = pick_next_hello_message();
+        if (auto r = push_hello_data(msg); !r) {
+            ESP_LOGE(TAG, "initial hello data failed");
+            return;
+        }
+        ESP_LOGI(TAG, "tx Hello (boot) len=%u \"%.*s\"", static_cast<unsigned>(msg.size()),
+                 static_cast<int>(msg.size()), msg.data());
+    }
+
     if (int rc = ble_gap_ext_adv_start(kInstCurrent, /*duration=*/0, /*max_events=*/0); rc != 0) {
         ESP_LOGE(TAG, "ext_adv_start inst=0 rc=%d", rc);
         return;
     }
+    if (int rc = ble_gap_ext_adv_start(kInstHello, /*duration=*/0, /*max_events=*/0); rc != 0) {
+        ESP_LOGE(TAG, "ext_adv_start inst=2 (hello) rc=%d", rc);
+        return;
+    }
 
     g_adv_started.store(true, std::memory_order_release);
-    ESP_LOGI(TAG, "ext_adv started (Coded PHY, 2 instances)");
+    ESP_LOGI(TAG, "ext_adv started (Coded PHY, instances 0/current + 2/hello)");
 }
 
 void on_host_sync() {
@@ -363,10 +424,22 @@ void tx_task(void* /*arg*/) {
             wait_ticks = 1;
         }
 
-        if (xSemaphoreTake(g_hello_signal, wait_ticks) == pdTRUE) {
-            now = emit_message(MsgType::Hello, pick_random_message(), "Hello");
-            // Reschedule the random chat so we don't pile two pushes on top of each other.
-            next_random_us = now + random_chat_delay_us();
+        if (xSemaphoreTake(g_action_signal, wait_ticks) == pdTRUE) {
+            const uint32_t actions = g_pending_actions.exchange(0, std::memory_order_acquire);
+            if ((actions & kActionHelloRotate) && g_adv_started.load(std::memory_order_acquire)) {
+                const auto msg = pick_next_hello_message();
+                if (auto r = push_hello_data(msg); r) {
+                    ESP_LOGI(TAG, "tx Hello (update) len=%u \"%.*s\"", static_cast<unsigned>(msg.size()),
+                             static_cast<int>(msg.size()), msg.data());
+                }
+            }
+            if (actions & kActionRandomChat) {
+                now = emit_message(MsgType::RandomChat, pick_random_message(), "RandomChat (forced)");
+                // Reschedule so the regular timer doesn't fire right on top of this one.
+                next_random_us = now + random_chat_delay_us();
+            } else {
+                now = esp_timer_get_time();
+            }
             continue;
         }
 
@@ -377,9 +450,19 @@ void tx_task(void* /*arg*/) {
         }
 
         if (now >= next_purge_us) {
+            // Buffer is sized to the whole peer table so a full sweep can be
+            // reported atomically without dynamic allocation. ~1.5 KB on the
+            // stack at the default table size of 32.
+            std::array<PeerInfo, CONFIG_STACK_CHAT_PEER_TABLE_SIZE> lost{};
+            size_t lost_count = 0;
             if (xSemaphoreTake(g_peer_mutex, portMAX_DELAY) == pdTRUE) {
-                g_peer_table.purge_stale(current_peer_timeout());
+                lost_count = g_peer_table.purge_stale(current_peer_timeout(), lost);
                 xSemaphoreGive(g_peer_mutex);
+            }
+            if (lost_count > 0 && g_cfg.on_peer_lost) {
+                for (size_t i = 0; i < lost_count; ++i) {
+                    (*g_cfg.on_peer_lost)(lost[i]);
+                }
             }
             next_purge_us = esp_timer_get_time() + current_purge_period_us();
         }
@@ -392,8 +475,8 @@ std_compat::expected<std::reference_wrapper<BleAdv>, esp_err_t> BleAdv::init(Ble
     g_cfg = std::move(cfg);
 
     g_peer_mutex = xSemaphoreCreateMutex();
-    g_hello_signal = xSemaphoreCreateBinary();
-    if (g_peer_mutex == nullptr || g_hello_signal == nullptr) {
+    g_action_signal = xSemaphoreCreateBinary();
+    if (g_peer_mutex == nullptr || g_action_signal == nullptr) {
         return std_compat::unexpected(ESP_ERR_NO_MEM);
     }
 
@@ -416,10 +499,20 @@ std_compat::expected<std::reference_wrapper<BleAdv>, esp_err_t> BleAdv::init(Ble
 }
 
 std_compat::expected<void, esp_err_t> BleAdv::send_hello() {
-    if (g_hello_signal == nullptr) {
+    if (g_action_signal == nullptr) {
         return std_compat::unexpected(ESP_ERR_INVALID_STATE);
     }
-    xSemaphoreGive(g_hello_signal);
+    g_pending_actions.fetch_or(kActionHelloRotate, std::memory_order_release);
+    xSemaphoreGive(g_action_signal);
+    return {};
+}
+
+std_compat::expected<void, esp_err_t> BleAdv::send_random_chat() {
+    if (g_action_signal == nullptr) {
+        return std_compat::unexpected(ESP_ERR_INVALID_STATE);
+    }
+    g_pending_actions.fetch_or(kActionRandomChat, std::memory_order_release);
+    xSemaphoreGive(g_action_signal);
     return {};
 }
 

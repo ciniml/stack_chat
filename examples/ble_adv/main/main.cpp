@@ -49,6 +49,17 @@ extern "C" void app_main() {
     stack_chat::NodeId& node = node_r->get();
     log_uuid("local uuid", node.uuid());
 
+    // Boot-time recovery gesture: if the button is being held down at startup,
+    // wipe the persisted UUID and reboot. The replacement UUID will be drawn
+    // and persisted on the next boot. regenerate_and_restart() does not return
+    // on success.
+    if (board->is_button_pressed()) {
+        ESP_LOGW(TAG, "button held at boot → factory reset");
+        (void)board->set_led(atom::LedColor::Red);
+        (void)node.regenerate_and_restart();
+        return;
+    }
+
     stack_chat::BleAdvConfig cfg{
         .node_uuid = stack_chat::NodeUuid{},
         .on_peer_event =
@@ -69,12 +80,15 @@ extern "C" void app_main() {
                              u[4], u[5], u[6], u[7], seq, peer.last_rssi_dbm);
                 }
                 switch (type) {
-                case stack_chat::MsgType::Hello:
-                    ESP_LOGI(TAG, "rx Hello%s from %02x%02x%02x%02x%02x%02x%02x%02x seq=%u rssi=%d len=%d \"%.*s\"",
-                             recovered, u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7], seq, peer.last_rssi_dbm,
-                             txt_len, txt_len, txt_ptr);
+                case stack_chat::MsgType::Hello: {
+                    const char* tag = (result == R::NewPeer) ? "new" : "changed";
+                    ESP_LOGI(TAG,
+                             "rx Hello (%s) from %02x%02x%02x%02x%02x%02x%02x%02x hash=%08x rssi=%d len=%d \"%.*s\"",
+                             tag, u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7],
+                             static_cast<unsigned>(peer.hello_hash), peer.last_rssi_dbm, txt_len, txt_len, txt_ptr);
                     (void)board->blink_once(atom::LedColor::White, 150ms);
                     break;
+                }
                 case stack_chat::MsgType::RandomChat:
                     ESP_LOGI(TAG,
                              "rx RandomChat%s from %02x%02x%02x%02x%02x%02x%02x%02x seq=%u rssi=%d len=%d \"%.*s\"",
@@ -85,6 +99,13 @@ extern "C" void app_main() {
                 default:
                     break;
                 }
+            },
+        .on_peer_lost =
+            [board](const stack_chat::PeerInfo& peer) {
+                const auto& u = peer.uuid;
+                ESP_LOGW(TAG, "peer lost %02x%02x%02x%02x%02x%02x%02x%02x (last rssi=%d)", u[0], u[1], u[2], u[3], u[4],
+                         u[5], u[6], u[7], peer.last_rssi_dbm);
+                (void)board->blink_once(atom::LedColor::Red, 80ms);
             },
     };
     std::copy(node.uuid().begin(), node.uuid().end(), cfg.node_uuid.begin());
@@ -98,14 +119,15 @@ extern "C" void app_main() {
 
     (void)board->set_led(atom::LedColor::Off);
 
-    board->set_button_callback([&adv, &node, board](atom::ButtonEvent e) {
+    board->set_button_callback([&adv, board](atom::ButtonEvent e) {
         if (e == atom::ButtonEvent::LongPress) {
-            ESP_LOGW(TAG, "long-press → factory reset");
-            (void)node.regenerate_and_restart();
-        } else {
-            ESP_LOGI(TAG, "short-press → Hello burst");
-            (void)board->blink_once(atom::LedColor::Blue, 80ms);
+            ESP_LOGI(TAG, "long-press → rotate Hello text");
+            (void)board->blink_once(atom::LedColor::White, 200ms);
             (void)adv.send_hello();
+        } else {
+            ESP_LOGI(TAG, "short-press → RandomChat");
+            (void)board->blink_once(atom::LedColor::Blue, 80ms);
+            (void)adv.send_random_chat();
         }
     });
 }

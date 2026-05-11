@@ -7,9 +7,18 @@ short text frame over **BLE 5 Extended Advertising on Coded PHY**, and every
 node passively scans for the same kind of frame from peers. There is no
 provisioner, no GATT connection, no key exchange — just adverts in the air.
 
-Receivers deduplicate by `(NodeUUID, SeqNum)`. Senders run **two parallel
-advertising sets** (current frame + previous frame) so a receiver who misses
-one packet can still recover the previous burst from the second set.
+Senders run **three parallel advertising sets**:
+
+- **Instance 0 (current chatter)** — the newest `RandomChat` frame.
+- **Instance 1 (previous chatter)** — the previous `RandomChat` frame, so a
+  receiver who missed the latest burst can still recover it.
+- **Instance 2 (Hello)** — a node-presence beacon. The controller keeps
+  re-broadcasting whatever Hello frame was loaded; calling `send_hello()`
+  swaps the text.
+
+Receivers dedup `RandomChat` by `(NodeUUID, SeqNum)` and `Hello` by a
+**FNV-1a 32-bit hash of the text** — Hello is always on the air, so the
+application callback fires only when the hash actually changes.
 
 The component is host-only — it depends on **NimBLE** and the ESP-IDF
 `bt`/`nvs_flash`/`esp_timer` components. It will not coexist with a Bluedroid
@@ -23,11 +32,15 @@ build in the same firmware.
   you're in the swarm
 - **Coded PHY by default** (long range, controller picks S=2 or S=8)
 - **Persistent 8-byte NodeUUID** (random on first boot, stored in NVS)
-- **Two adv sets** for one-frame redundancy
-- **Event types**: `Hello` (a node announces itself to peers; fired by the
-  application, e.g. on a user button press) and `RandomChat` (10–60 s random
-  timer at boot, runtime-tunable)
-- **Per-peer dedup** with sequence-number gap detection
+- **Three adv sets**: current chatter / previous chatter (one-frame
+  redundancy) / continuous Hello beacon
+- **Event types**:
+  - `Hello` — node-presence beacon on its own continuous adv set. Text is
+    swappable via `send_hello()`; receivers fire the callback only when the
+    text hash changes.
+  - `RandomChat` — 10–60 s random-timer chatter (runtime-tunable).
+- **Per-peer dedup**: RandomChat by sequence number with gap recovery,
+  Hello by FNV-1a 32-bit text hash
 - **Runtime tuning** of timing parameters via C++ setters
 
 ---
@@ -43,7 +56,8 @@ offset  size  field
    2     1   Magic     (0xA7)
    3     1   Version   (0x01)
    4     8   NodeUUID
-  12     4   SeqNum    (little-endian, monotonic per push)
+  12     4   SeqNum    (little-endian, monotonic per RandomChat push;
+                       always 0 for Hello — Hello is hash-deduped)
   16     1   MsgType   (0x02 Hello / 0x03 RandomChat)
   17     1   TextLen   (N, 0..kMaxTextLen)
   18     N   Text      (UTF-8, no terminator)
@@ -51,6 +65,32 @@ offset  size  field
 
 Max payload: 18 + 200 = 218 bytes of frame, fits in the 254-byte Coded PHY
 AUX_ADV_IND limit.
+
+### Hello frames (MsgType = 0x02)
+
+`Hello` is a node-presence beacon and behaves differently from the chatter
+frames on both the sender and receiver side:
+
+- **Sender**: a Hello frame lives on its own advertising instance 2 (SID=2)
+  and the controller **keeps re-broadcasting the same frame** at ~200 ms
+  intervals until something replaces it. Call `BleAdv::send_hello()` to pick
+  a fresh text and re-pack instance 2's data.
+- **SeqNum**: always **0**. Hello is broadcast continuously, so the seq-based
+  "progress / gap recovery" concept does not apply. The field is parsed but
+  ignored by receivers.
+- **Receiver dedup**: the FNV-1a 32-bit hash of `Text[0..TextLen-1]` is
+  computed and stored per peer (`NodeUUID`). The `on_peer_event` callback
+  fires with `NewMessage` only when the hash differs from the last Hello
+  seen from that peer; otherwise the result is `Ignored` (so continuous
+  re-broadcasts do not flood the app). The very first frame from a peer
+  returns `NewPeer`.
+- **Liveness**: receiving a Hello — even when it returns `Ignored` — still
+  refreshes the peer's `last_seen_us`. As long as Hello is on the air, peers
+  in radio range never time out via `peer_timeout`.
+- **Independent from chatter**: Hello does not participate in the seq#
+  stream. It flows through `PeerTable::observe_hello` rather than
+  `PeerTable::observe`, so the chatter `prev_seq` / `GapFilled` logic is
+  untouched.
 
 ---
 
@@ -94,9 +134,11 @@ public:
 ```cpp
 struct PeerInfo {
     NodeUuid uuid;
-    uint32_t last_seq;
+    uint32_t last_seq;     // RandomChat
     uint32_t prev_seq;
     bool     has_prev;
+    uint32_t hello_hash;   // FNV-1a 32 of the last Hello text seen
+    bool     has_hello;
     int64_t  last_seen_us;
     int8_t   last_rssi_dbm;
     bool     in_use;
@@ -105,11 +147,11 @@ struct PeerInfo {
 class PeerTable {
 public:
     enum class ObserveResult {
-        Ignored,    // duplicate of last_seq or prev_seq
+        Ignored,    // RandomChat: dup seq / Hello: same hash (already seen)
         NewPeer,    // first frame from this UUID
-        NewMessage, // seq advanced past last_seq
-        GapFilled,  // older than last_seq but newer than prev_seq
-                    // (recovered from instance-1 advert)
+        NewMessage, // RandomChat: seq advanced / Hello: text hash changed
+        GapFilled,  // RandomChat only: older than last_seq but newer than
+                    // prev_seq (recovered from instance-1 advert)
     };
     // ...
 };
@@ -127,9 +169,16 @@ using PeerEventCallback = std::function<void(
     std::span<const uint8_t> text,   // valid only inside the callback
     PeerTable::ObserveResult result)>;
 
+// Fires once per peer when `purge_stale` evicts it after `peer_timeout`
+// of silence. The argument is the snapshot taken just before the slot
+// was released.
+using PeerLostCallback = std::function<void(const PeerInfo& peer)>;
+
 struct BleAdvConfig {
     NodeUuid           node_uuid;
     PeerEventCallback  on_peer_event;
+    // Optional. If unset, peer expiry happens silently.
+    std::optional<PeerLostCallback> on_peer_lost;
 };
 
 class BleAdv {
@@ -139,8 +188,16 @@ public:
     // the program.
     static std_compat::expected<std::reference_wrapper<BleAdv>, esp_err_t> init(BleAdvConfig cfg);
 
-    // Trigger one Hello burst (node self-announcement). Safe to call from any task.
+    // Swap the Hello text. Hello is broadcast continuously on its own adv
+    // set; calling this picks a fresh text and pushes it, causing peers in
+    // range to see a hash change and fire their `on_peer_event`. Safe to
+    // call from any task.
     std_compat::expected<void, esp_err_t> send_hello();
+
+    // Push one RandomChat frame immediately (independent of the regular
+    // 10..60 s random timer) and reschedule the next automatic chat. Useful
+    // for surfacing user-triggered events as one-shot chatter.
+    std_compat::expected<void, esp_err_t> send_random_chat();
 
     // Runtime tuning. Kconfig values are used as boot defaults.
     void set_random_chat_range(std::chrono::milliseconds min,
@@ -183,21 +240,36 @@ extern "C" void app_main() {
                            stack_chat::MsgType                type,
                            std::span<const uint8_t>           text,
                            stack_chat::PeerTable::ObserveResult result) {
-        if (result == stack_chat::PeerTable::ObserveResult::Ignored) return;
-        ESP_LOGI("APP", "rx from %02x%02x... seq=%u rssi=%d \"%.*s\"",
-                 peer.uuid[0], peer.uuid[1],
-                 static_cast<unsigned>(peer.last_seq),
-                 peer.last_rssi_dbm,
+        using R = stack_chat::PeerTable::ObserveResult;
+        if (result == R::Ignored) return;  // drop duplicate re-broadcasts
+
+        const char* kind = (type == stack_chat::MsgType::Hello) ? "Hello" : "RandomChat";
+        ESP_LOGI("APP", "%s from %02x%02x... rssi=%d \"%.*s\"",
+                 kind, peer.uuid[0], peer.uuid[1], peer.last_rssi_dbm,
                  static_cast<int>(text.size()),
                  reinterpret_cast<const char*>(text.data()));
+
+        if (type == stack_chat::MsgType::Hello && result == R::NewMessage) {
+            // Known peer's Hello text just changed (FNV-1a 32 hash shifted).
+            ESP_LOGI("APP", "  hello hash=%08x", static_cast<unsigned>(peer.hello_hash));
+        }
+    };
+
+    // 3b) Optional: get notified when a peer goes silent past peer_timeout.
+    //     The field is std::optional so you can leave it unset.
+    cfg.on_peer_lost = [](const stack_chat::PeerInfo& peer) {
+        ESP_LOGW("APP", "peer lost %02x%02x... (last rssi=%d)",
+                 peer.uuid[0], peer.uuid[1], peer.last_rssi_dbm);
     };
 
     // 4) Start advertising + scanning. Spawns an internal FreeRTOS task that
     //    schedules RandomChat sends and drives the dedup table purge.
     auto& adv = stack_chat::BleAdv::init(std::move(cfg))->get();
 
-    // 5) Optional: trigger a Hello burst on demand from your button ISR
-    //    / app code.
+    // 5) Optional: emit a one-shot RandomChat (e.g. on a button press), or
+    //    swap the Hello text — peers will see the change on their next
+    //    observation.
+    //    adv.send_random_chat();
     //    adv.send_hello();
 
     // 6) Optional: tighten or relax timing at runtime.
@@ -206,25 +278,46 @@ extern "C" void app_main() {
 }
 ```
 
+### `on_peer_lost` notes
+
+- Invoked from inside `purge_stale`, which runs every `peer_timeout / 2`
+  (~45 s by default). A silent peer is therefore evicted between
+  `peer_timeout` and `peer_timeout * 1.5` after it last broadcast.
+- The continuous Hello beacon refreshes `last_seen_us` on every parse via
+  `observe_hello`, so an in-range peer never expires. `on_peer_lost` fires
+  when a peer actually leaves radio range / powers down, or when running
+  alongside older firmware that does not emit Hello.
+- If the peer comes back, its slot is reused and the application is notified
+  again through `on_peer_event` with `NewPeer`. Pairing `on_peer_lost` with
+  the next `NewPeer` on the same UUID is the way to track reconnects.
+- The callback runs on the internal `atom_adv_tx` task (stack 4 KB). The
+  peer mutex has already been released, so it is safe to call back into the
+  `BleAdv` API. Dispatch any long blocking work (network I/O etc.) to a
+  separate task.
+
 ### Lifecycle summary
 
 | Phase | Who | What |
 |---|---|---|
 | Boot | caller | `nvs_flash_init()` |
 | Boot | caller | `NodeId::instance()` — first call may generate + persist |
-| Boot | caller | `BleAdv::init(cfg)` — brings up NimBLE, starts adv instance 0 with an initial `RandomChat`, starts the scan |
+| Boot | caller | `BleAdv::init(cfg)` — brings up NimBLE. Loads initial `RandomChat` onto adv instance 0 and an initial `Hello` onto adv instance 2 (both start broadcasting), opens the scan. |
 | Background | component | random timer fires at 10–60 s (default) → push a fresh `RandomChat` frame, rotating the previous one onto adv instance 1 |
-| Background | component | `purge_stale` runs every `peer_timeout / 2` to drop silent peers |
-| Event | caller | `send_hello()` — switches the next push to `Hello` (self-announcement), picks a random pre-canned text |
-| RX | component | every parsed frame goes through `PeerTable::observe` → `on_peer_event` |
+| Background | component | adv instance 2 keeps re-broadcasting the current `Hello` at the configured interval |
+| Background | component | `purge_stale` runs every `peer_timeout / 2` to drop silent peers. If `on_peer_lost` is set, it is fired once per evicted peer. |
+| Event | caller | `send_hello()` — replaces the Hello text on adv instance 2 with a fresh random pick; peers detect the hash change |
+| Event | caller | `send_random_chat()` — pushes one RandomChat frame immediately and reschedules the next automatic chat |
+| RX | component | `RandomChat` goes through `PeerTable::observe` (seq dedup); `Hello` goes through `PeerTable::observe_hello` (hash dedup); the result is forwarded to `on_peer_event` |
 
 ### Frame text
 
 The sender currently picks a random pre-canned message from `kMessages` in
-[frame.hpp](frame.hpp) for both `Hello` and `RandomChat`. There is no public
-API yet to inject a custom text; if you want one, add an overload of
-`send_hello()` taking a `std::string_view` and wire it through
-`push_adv_data()` in `ble_adv.cpp`.
+[frame.hpp](frame.hpp) for both `Hello` and `RandomChat` (Hello avoids
+re-picking the same text two times in a row so the receiver-side hash dedup
+actually fires after each rotation). There is no public API yet to inject a
+custom text; if you want one, add an overload of `send_hello()` taking a
+`std::string_view` and wire it through `push_hello_data()` / `push_adv_data()`
+in `ble_adv.cpp`.
 
 ---
 

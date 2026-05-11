@@ -35,6 +35,10 @@ public:
 
     void set_button_callback(ButtonCallback cb);
 
+    // True iff the button is currently being held down. Useful for
+    // boot-time recovery gestures (read it before any debounce delay).
+    bool is_button_pressed() const;
+
     Board(const Board&) = delete;
     Board& operator=(const Board&) = delete;
 

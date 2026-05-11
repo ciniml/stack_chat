@@ -37,10 +37,9 @@ PeerTable::ObserveResult PeerTable::observe(const NodeUuid& uuid, uint32_t seq, 
     PeerInfo* p = find_slot(uuid);
     if (p == nullptr) {
         p = evict_oldest();
+        *p = PeerInfo{};
         p->uuid = uuid;
         p->last_seq = seq;
-        p->prev_seq = 0;
-        p->has_prev = false;
         p->last_seen_us = now;
         p->last_rssi_dbm = rssi;
         p->in_use = true;
@@ -78,14 +77,47 @@ PeerTable::ObserveResult PeerTable::observe(const NodeUuid& uuid, uint32_t seq, 
     return ObserveResult::Ignored;
 }
 
-void PeerTable::purge_stale(std::chrono::milliseconds timeout) {
+PeerTable::ObserveResult PeerTable::observe_hello(const NodeUuid& uuid, uint32_t hello_hash, int8_t rssi) {
+    const int64_t now = esp_timer_get_time();
+    PeerInfo* p = find_slot(uuid);
+    if (p == nullptr) {
+        p = evict_oldest();
+        *p = PeerInfo{};
+        p->uuid = uuid;
+        p->hello_hash = hello_hash;
+        p->has_hello = true;
+        p->last_seen_us = now;
+        p->last_rssi_dbm = rssi;
+        p->in_use = true;
+        return ObserveResult::NewPeer;
+    }
+
+    // Always refresh liveness/RSSI so a continuously-broadcasting Hello keeps
+    // the peer alive even when the content hasn't changed.
+    p->last_seen_us = now;
+    p->last_rssi_dbm = rssi;
+
+    if (p->has_hello && p->hello_hash == hello_hash) {
+        return ObserveResult::Ignored;
+    }
+    p->hello_hash = hello_hash;
+    p->has_hello = true;
+    return ObserveResult::NewMessage;
+}
+
+size_t PeerTable::purge_stale(std::chrono::milliseconds timeout, std::span<PeerInfo> lost_out) {
     const int64_t now = esp_timer_get_time();
     const int64_t timeout_us = static_cast<int64_t>(timeout.count()) * 1000;
+    size_t reported = 0;
     for (auto& p : m_peers) {
         if (p.in_use && (now - p.last_seen_us) > timeout_us) {
+            if (reported < lost_out.size()) {
+                lost_out[reported++] = p; // value copy before we drop the slot
+            }
             p.in_use = false;
         }
     }
+    return reported;
 }
 
 size_t PeerTable::size() const {

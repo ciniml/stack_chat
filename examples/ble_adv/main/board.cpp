@@ -182,4 +182,8 @@ void Board::set_button_callback(ButtonCallback cb) {
     g_button_cb = std::move(cb);
 }
 
+bool Board::is_button_pressed() const {
+    return gpio_get_level(kButtonGpio) == 0; // active-low (internal pull-up)
+}
+
 } // namespace atom
