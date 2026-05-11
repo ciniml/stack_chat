@@ -11,7 +11,10 @@ namespace atom::adv {
 
 struct PeerInfo {
     NodeUuid uuid{};
-    uint32_t last_seq = 0;
+    uint32_t last_seq = 0; // newest seq seen from this peer
+    uint32_t prev_seq = 0; // second-newest seq (filled either by natural
+                           // history or by a SCAN_RESP we just recovered)
+    bool has_prev = false;
     int64_t last_seen_us = 0;
     int8_t last_rssi_dbm = 0;
     bool in_use = false;
@@ -20,9 +23,11 @@ struct PeerInfo {
 class PeerTable {
 public:
     enum class ObserveResult {
-        Ignored,    // duplicate (uuid, seq) — already seen
+        Ignored,    // duplicate of last_seq or prev_seq — already accepted
         NewPeer,    // first time we hear this uuid
-        NewMessage, // known peer, seq advanced
+        NewMessage, // known peer, seq is newer than last_seq (forward progress)
+        GapFilled,  // older than last_seq but newer than prev_seq — recovered
+                    // via SCAN_RESP filling a missed-message gap
     };
 
     ObserveResult observe(const NodeUuid& uuid, uint32_t seq, int8_t rssi);

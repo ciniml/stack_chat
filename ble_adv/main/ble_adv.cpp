@@ -27,7 +27,8 @@ namespace atom::adv {
 namespace {
 
 constexpr const char* TAG = "BLE_ADV";
-constexpr uint8_t kAdvInstance = 0;
+constexpr uint8_t kInstCurrent = 0;  // newest frame
+constexpr uint8_t kInstPrevious = 1; // one-back history; lets receivers recover a missed burst
 
 BleAdvConfig g_cfg{};
 PeerTable g_peer_table;
@@ -35,43 +36,79 @@ SemaphoreHandle_t g_peer_mutex = nullptr;
 SemaphoreHandle_t g_button_signal = nullptr;
 std::atomic<uint32_t> g_seq = 0;
 std::atomic<bool> g_adv_started = false;
+bool g_prev_instance_running = false;
 uint8_t g_own_addr_type = BLE_OWN_ADDR_RANDOM;
 TaskHandle_t g_tx_task_handle = nullptr;
 
-Frame build_frame(MsgType type, uint8_t flags) {
-    Frame f{
-        .company_id = kCompanyId,
-        .magic = kMagic,
-        .version = kVersion,
-        .uuid = g_cfg.node_uuid,
-        .seq = g_seq.fetch_add(1, std::memory_order_relaxed) + 1,
-        .type = type,
-        .flags = flags,
-    };
-    return f;
+// Rolling history. `g_current_ad` is what kInstCurrent is broadcasting right now.
+// `g_previous_ad` is what we used to broadcast — promoted to kInstPrevious so a
+// receiver who missed our last burst can pick it up here.
+PackedAd g_current_ad{};
+PackedAd g_previous_ad{};
+bool g_has_previous = false;
+
+// Pack `bytes[0..len]` into a fresh mbuf chain (NimBLE takes ownership on success).
+struct os_mbuf* make_mbuf(const std::array<uint8_t, kMaxAdLen>& bytes, size_t len) {
+    struct os_mbuf* m = os_msys_get_pkthdr(len, 0);
+    if (m == nullptr) {
+        return nullptr;
+    }
+    if (os_mbuf_append(m, bytes.data(), len) != 0) {
+        os_mbuf_free_chain(m);
+        return nullptr;
+    }
+    return m;
 }
 
-std::expected<void, esp_err_t> push_adv_data(MsgType type, uint8_t flags = 0) {
-    auto ad = pack_ad(build_frame(type, flags));
-    struct os_mbuf* m = os_msys_get_pkthdr(ad.size(), 0);
+// Load `ad` as the advertising data for `instance`. Caller already verified the
+// instance was previously configured via ble_gap_ext_adv_configure().
+std::expected<void, esp_err_t> set_instance_data(uint8_t instance, const PackedAd& ad) {
+    struct os_mbuf* m = make_mbuf(ad.bytes, ad.len);
     if (m == nullptr) {
-        ESP_LOGE(TAG, "os_msys_get_pkthdr failed");
         return std::unexpected(ESP_ERR_NO_MEM);
     }
-    if (os_mbuf_append(m, ad.data(), ad.size()) != 0) {
-        os_mbuf_free_chain(m);
-        return std::unexpected(ESP_ERR_NO_MEM);
-    }
-    int rc = ble_gap_ext_adv_set_data(kAdvInstance, m);
-    if (rc != 0) {
-        ESP_LOGW(TAG, "ext_adv_set_data rc=%d", rc);
+    if (int rc = ble_gap_ext_adv_set_data(instance, m); rc != 0) {
+        ESP_LOGW(TAG, "ext_adv_set_data inst=%u rc=%d", instance, rc);
         return std::unexpected(ESP_FAIL);
     }
     return {};
 }
 
-uint8_t pick_random_msg_id() {
-    return static_cast<uint8_t>(esp_random() % kMessageCount);
+// On success, returns the seq# we just used. The seq# advances on every
+// push_adv_data() call, regardless of MsgType.
+std::expected<uint32_t, esp_err_t> push_adv_data(MsgType type, std::span<const uint8_t> text = {}) {
+    const uint32_t seq = g_seq.fetch_add(1, std::memory_order_relaxed) + 1;
+
+    // Rotate history: current → previous, new → current.
+    if (g_current_ad.len > 0) {
+        g_previous_ad = g_current_ad;
+        g_has_previous = true;
+    }
+    g_current_ad = pack_ad(type, seq, g_cfg.node_uuid, text);
+
+    if (auto r = set_instance_data(kInstCurrent, g_current_ad); !r) {
+        return std::unexpected(r.error());
+    }
+
+    if (g_has_previous) {
+        if (auto r = set_instance_data(kInstPrevious, g_previous_ad); !r) {
+            return std::unexpected(r.error());
+        }
+        // Lazily start instance 1 once we actually have something to put on it.
+        if (!g_prev_instance_running) {
+            if (int rc = ble_gap_ext_adv_start(kInstPrevious, /*duration=*/0, /*max_events=*/0); rc != 0) {
+                ESP_LOGE(TAG, "ext_adv_start inst=1 rc=%d", rc);
+            } else {
+                g_prev_instance_running = true;
+                ESP_LOGI(TAG, "instance 1 (previous) started");
+            }
+        }
+    }
+    return seq;
+}
+
+std::string_view pick_random_message() {
+    return kMessages[esp_random() % kMessageCount];
 }
 
 // Random delay in microseconds, uniformly in [min_ms, max_ms].
@@ -140,7 +177,7 @@ int gap_event_cb(struct ble_gap_event* event, void* /*arg*/) {
     }
 
     if (g_cfg.on_peer_event) {
-        g_cfg.on_peer_event(snapshot, f.type, f.flags, result);
+        g_cfg.on_peer_event(snapshot, f.type, f.text, result);
     }
     return 0;
 }
@@ -149,6 +186,9 @@ void start_ext_scan() {
     struct ble_gap_ext_disc_params coded {};
     coded.itvl = 160;  // 100 ms
     coded.window = 80; // 50 ms
+    // Passive scan. The transmitter side broadcasts both current and previous
+    // frames as independent advertising sets (instances 0 and 1), so we don't
+    // need SCAN_REQ to recover history.
     coded.passive = 1;
 
     int rc = ble_gap_ext_disc(g_own_addr_type,
@@ -166,7 +206,10 @@ void start_ext_scan() {
     }
 }
 
-void start_ext_adv() {
+// Configure one extended-advertising instance with our standard non-connectable
+// non-scannable params on Coded PHY. Each instance gets its own non-resolvable
+// random address. The SID parameter distinguishes the sets on the wire.
+int configure_instance(uint8_t instance, uint8_t sid) {
     struct ble_gap_ext_adv_params params {};
     params.connectable = 0;
     params.scannable = 0;
@@ -179,7 +222,7 @@ void start_ext_adv() {
     params.primary_phy = BLE_HCI_LE_PHY_CODED;
     params.secondary_phy = BLE_HCI_LE_PHY_CODED;
     params.tx_power = 127; // no preference
-    params.sid = 0;
+    params.sid = sid;
     params.own_addr_type = BLE_OWN_ADDR_RANDOM;
 
     // 200 ms advertising interval (0.625 ms units).
@@ -191,35 +234,57 @@ void start_ext_adv() {
     // IDF 6.0 does not implement. Leave phy_opt at 0; controller picks default
     // coding (typically S=8 for maximum range).
 
-    int rc = ble_gap_ext_adv_configure(kAdvInstance, &params, /*selected_tx_power=*/nullptr, gap_event_cb, nullptr);
-    if (rc != 0) {
-        ESP_LOGE(TAG, "ext_adv_configure rc=%d", rc);
-        return;
+    if (int rc = ble_gap_ext_adv_configure(instance, &params, /*selected_tx_power=*/nullptr, gap_event_cb, nullptr);
+        rc != 0) {
+        ESP_LOGE(TAG, "ext_adv_configure inst=%u rc=%d", instance, rc);
+        return rc;
     }
 
-    // Non-resolvable random address per multi_adv example.
     ble_addr_t addr;
-    if (ble_hs_id_gen_rnd(/*nrpa=*/1, &addr) != 0) {
-        ESP_LOGE(TAG, "ble_hs_id_gen_rnd failed");
+    if (int rc = ble_hs_id_gen_rnd(/*nrpa=*/1, &addr); rc != 0) {
+        ESP_LOGE(TAG, "ble_hs_id_gen_rnd inst=%u rc=%d", instance, rc);
+        return rc;
+    }
+    if (int rc = ble_gap_ext_adv_set_addr(instance, &addr); rc != 0) {
+        ESP_LOGE(TAG, "ext_adv_set_addr inst=%u rc=%d", instance, rc);
+        return rc;
+    }
+    return 0;
+}
+
+void start_ext_adv() {
+    // Configure both instances upfront. Instance 1 (previous) won't actually
+    // transmit until the first push_adv_data rotation produces a "previous"
+    // frame to populate it with.
+    if (configure_instance(kInstCurrent, /*sid=*/0) != 0) {
         return;
     }
-    if (ble_gap_ext_adv_set_addr(kAdvInstance, &addr) != 0) {
-        ESP_LOGE(TAG, "ext_adv_set_addr failed");
+    if (configure_instance(kInstPrevious, /*sid=*/1) != 0) {
         return;
     }
 
-    if (auto r = push_adv_data(MsgType::Heartbeat); !r) {
-        ESP_LOGE(TAG, "initial adv data failed");
-        return;
+    // Push an initial RandomChat onto instance 0 so anyone in range hears
+    // something the moment we boot. tx_task will schedule subsequent randoms
+    // at the usual 10..60 s cadence.
+    {
+        const auto msg = pick_random_message();
+        std::span<const uint8_t> bytes(reinterpret_cast<const uint8_t*>(msg.data()), msg.size());
+        auto r = push_adv_data(MsgType::RandomChat, bytes);
+        if (!r) {
+            ESP_LOGE(TAG, "initial adv data failed");
+            return;
+        }
+        ESP_LOGI(TAG, "tx RandomChat seq=%u (boot) len=%u \"%.*s\"", static_cast<unsigned>(*r),
+                 static_cast<unsigned>(msg.size()), static_cast<int>(msg.size()), msg.data());
     }
 
-    if (ble_gap_ext_adv_start(kAdvInstance, /*duration=*/0, /*max_events=*/0) != 0) {
-        ESP_LOGE(TAG, "ext_adv_start failed");
+    if (int rc = ble_gap_ext_adv_start(kInstCurrent, /*duration=*/0, /*max_events=*/0); rc != 0) {
+        ESP_LOGE(TAG, "ext_adv_start inst=0 rc=%d", rc);
         return;
     }
 
     g_adv_started.store(true, std::memory_order_release);
-    ESP_LOGI(TAG, "ext_adv started (Coded PHY)");
+    ESP_LOGI(TAG, "ext_adv started (Coded PHY, 2 instances)");
 }
 
 void on_host_sync() {
@@ -247,36 +312,32 @@ extern "C" void nimble_host_task(void* /*param*/) {
     nimble_port_freertos_deinit();
 }
 
-// Burst the given message frame, then restore Heartbeat. Returns the time at
-// which the burst finished (esp_timer_get_time() reading).
-int64_t emit_burst(MsgType type, uint8_t msg_id, const char* label) {
-    constexpr TickType_t kBurstTicks = pdMS_TO_TICKS(CONFIG_ATOM_BURST_DURATION_MS);
+// Push a single message frame and leave it on instance 0 (the controller keeps
+// re-broadcasting the same frame every ~200 ms until something else replaces
+// it). Returns the time at which the push completed.
+int64_t emit_message(MsgType type, std::string_view text, const char* label) {
     if (g_adv_started.load(std::memory_order_acquire)) {
-        (void)push_adv_data(type, msg_id);
-        const auto txt = message_text(msg_id);
-        ESP_LOGI(TAG, "%s burst id=%u \"%.*s\"", label, msg_id, static_cast<int>(txt.size()), txt.data());
-    }
-    vTaskDelay(kBurstTicks);
-    if (g_adv_started.load(std::memory_order_acquire)) {
-        (void)push_adv_data(MsgType::Heartbeat);
+        std::span<const uint8_t> bytes(reinterpret_cast<const uint8_t*>(text.data()), text.size());
+        if (auto r = push_adv_data(type, bytes); r) {
+            ESP_LOGI(TAG, "tx %s seq=%u len=%u \"%.*s\"", label, static_cast<unsigned>(*r),
+                     static_cast<unsigned>(text.size()), static_cast<int>(text.size()), text.data());
+        }
     }
     return esp_timer_get_time();
 }
 
 void tx_task(void* /*arg*/) {
-    constexpr int64_t kHeartbeatPeriodUs = static_cast<int64_t>(CONFIG_ATOM_ADV_INTERVAL_MS) * 1000;
     constexpr auto kPeerTimeout = std::chrono::milliseconds(CONFIG_ATOM_PEER_TIMEOUT_MS);
-    constexpr int64_t kPurgePeriodUs = kHeartbeatPeriodUs;
+    constexpr int64_t kPurgePeriodUs = static_cast<int64_t>(CONFIG_ATOM_PEER_TIMEOUT_MS) * 1000 / 2;
 
     int64_t now = esp_timer_get_time();
-    int64_t next_heartbeat_us = now + kHeartbeatPeriodUs;
     int64_t next_random_us = now + random_chat_delay_us();
     int64_t next_purge_us = now + kPurgePeriodUs;
-    ESP_LOGI(TAG, "first random chat in %lld ms", (next_random_us - now) / 1000);
+    ESP_LOGI(TAG, "next random chat in %lld ms", (next_random_us - now) / 1000);
 
     for (;;) {
         now = esp_timer_get_time();
-        const int64_t next_us = std::min({next_heartbeat_us, next_random_us, next_purge_us});
+        const int64_t next_us = std::min(next_random_us, next_purge_us);
         int64_t wait_us = next_us - now;
         if (wait_us < 0) {
             wait_us = 0;
@@ -287,25 +348,16 @@ void tx_task(void* /*arg*/) {
         }
 
         if (xSemaphoreTake(g_button_signal, wait_ticks) == pdTRUE) {
-            const uint8_t msg_id = pick_random_msg_id();
-            now = emit_burst(MsgType::ButtonPress, msg_id, "ButtonPress");
-            // Reschedule the random chat so we don't pile two bursts on top of each other.
+            now = emit_message(MsgType::ButtonPress, pick_random_message(), "ButtonPress");
+            // Reschedule the random chat so we don't pile two pushes on top of each other.
             next_random_us = now + random_chat_delay_us();
-            next_heartbeat_us = now + kHeartbeatPeriodUs;
             continue;
         }
 
         now = esp_timer_get_time();
         if (now >= next_random_us) {
-            const uint8_t msg_id = pick_random_msg_id();
-            now = emit_burst(MsgType::RandomChat, msg_id, "RandomChat");
+            now = emit_message(MsgType::RandomChat, pick_random_message(), "RandomChat");
             next_random_us = now + random_chat_delay_us();
-            next_heartbeat_us = now + kHeartbeatPeriodUs;
-        } else if (now >= next_heartbeat_us) {
-            if (g_adv_started.load(std::memory_order_acquire)) {
-                (void)push_adv_data(MsgType::Heartbeat);
-            }
-            next_heartbeat_us = esp_timer_get_time() + kHeartbeatPeriodUs;
         }
 
         if (now >= next_purge_us) {

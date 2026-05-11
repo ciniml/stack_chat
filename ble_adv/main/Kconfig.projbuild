@@ -12,23 +12,6 @@ config ATOM_BUTTON_LONG_PRESS_MS
     int "Long-press threshold (ms)"
     default 2000
 
-config ATOM_ADV_INTERVAL_MS
-    int "Heartbeat broadcast interval (ms)"
-    default 5000
-    range 500 60000
-    help
-        How often the node refreshes its advertising payload with a new
-        Heartbeat sequence number while idle.
-
-config ATOM_BURST_DURATION_MS
-    int "Button-press burst duration (ms)"
-    default 3000
-    range 200 30000
-    help
-        After a short button press the node switches its advertising data
-        to a ButtonPress frame and keeps emitting that frame for this many
-        milliseconds before reverting to Heartbeat.
-
 config ATOM_PEER_TABLE_SIZE
     int "Peer table capacity"
     default 32
@@ -36,8 +19,12 @@ config ATOM_PEER_TABLE_SIZE
 
 config ATOM_PEER_TIMEOUT_MS
     int "Peer entry timeout (ms)"
-    default 30000
+    default 90000
     range 1000 600000
+    help
+        Drop a peer entry if no advertisement is heard for this long. Should
+        be greater than ATOM_RANDOM_CHAT_MAX_MS plus some margin so peers
+        don't disappear during a single quiet interval.
 
 config ATOM_RANDOM_CHAT_MIN_MS
     int "Random chat interval minimum (ms)"

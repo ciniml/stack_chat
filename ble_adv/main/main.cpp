@@ -52,35 +52,36 @@ extern "C" void app_main() {
     atom::adv::BleAdvConfig cfg{
         .node_uuid = atom::adv::NodeUuid{},
         .on_peer_event =
-            [board](const atom::adv::PeerInfo& peer, atom::adv::MsgType type, uint8_t flags,
+            [board](const atom::adv::PeerInfo& peer, atom::adv::MsgType type, std::span<const uint8_t> text,
                     atom::adv::PeerTable::ObserveResult result) {
                 using R = atom::adv::PeerTable::ObserveResult;
                 if (result == R::Ignored) {
                     return; // duplicate of a frame we already accepted
                 }
                 const auto& u = peer.uuid;
+                const unsigned seq = static_cast<unsigned>(peer.last_seq);
+                const int txt_len = static_cast<int>(text.size());
+                const auto* txt_ptr = reinterpret_cast<const char*>(text.data());
+                const char* recovered = (result == R::GapFilled) ? " (recovered)" : "";
+
+                if (result == R::NewPeer) {
+                    ESP_LOGI(TAG, "new peer %02x%02x%02x%02x%02x%02x%02x%02x seq=%u rssi=%d", u[0], u[1], u[2], u[3],
+                             u[4], u[5], u[6], u[7], seq, peer.last_rssi_dbm);
+                }
                 switch (type) {
-                case atom::adv::MsgType::ButtonPress: {
-                    const auto txt = atom::adv::message_text(flags);
-                    ESP_LOGI(TAG, "rx ButtonPress from %02x%02x%02x%02x%02x%02x%02x%02x rssi=%d \"%.*s\"", u[0], u[1],
-                             u[2], u[3], u[4], u[5], u[6], u[7], peer.last_rssi_dbm, static_cast<int>(txt.size()),
-                             txt.data());
+                case atom::adv::MsgType::ButtonPress:
+                    ESP_LOGI(TAG,
+                             "rx ButtonPress%s from %02x%02x%02x%02x%02x%02x%02x%02x seq=%u rssi=%d len=%d \"%.*s\"",
+                             recovered, u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7], seq, peer.last_rssi_dbm,
+                             txt_len, txt_len, txt_ptr);
                     (void)board->blink_once(atom::LedColor::White, 150ms);
                     break;
-                }
-                case atom::adv::MsgType::RandomChat: {
-                    const auto txt = atom::adv::message_text(flags);
-                    ESP_LOGI(TAG, "rx RandomChat from %02x%02x%02x%02x%02x%02x%02x%02x rssi=%d \"%.*s\"", u[0], u[1],
-                             u[2], u[3], u[4], u[5], u[6], u[7], peer.last_rssi_dbm, static_cast<int>(txt.size()),
-                             txt.data());
+                case atom::adv::MsgType::RandomChat:
+                    ESP_LOGI(TAG,
+                             "rx RandomChat%s from %02x%02x%02x%02x%02x%02x%02x%02x seq=%u rssi=%d len=%d \"%.*s\"",
+                             recovered, u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7], seq, peer.last_rssi_dbm,
+                             txt_len, txt_len, txt_ptr);
                     (void)board->blink_once(atom::LedColor::Yellow, 150ms);
-                    break;
-                }
-                case atom::adv::MsgType::Heartbeat:
-                    if (result == R::NewPeer) {
-                        ESP_LOGI(TAG, "new peer %02x%02x%02x%02x%02x%02x%02x%02x rssi=%d", u[0], u[1], u[2], u[3], u[4],
-                                 u[5], u[6], u[7], peer.last_rssi_dbm);
-                    }
                     break;
                 default:
                     break;

@@ -26,28 +26,56 @@ PeerInfo* PeerTable::evict_oldest() {
     return victim;
 }
 
+// Signed 32-bit comparison: returns true iff `a` is strictly newer than `b`
+// when both are treated as monotonic counters that can wrap around 2^32.
+static bool seq_newer(uint32_t a, uint32_t b) {
+    return static_cast<int32_t>(a - b) > 0;
+}
+
 PeerTable::ObserveResult PeerTable::observe(const NodeUuid& uuid, uint32_t seq, int8_t rssi) {
     const int64_t now = esp_timer_get_time();
-    if (PeerInfo* p = find_slot(uuid); p != nullptr) {
-        // Newer seq numbers in 32-bit wraparound sense: treat seq != last as new.
-        // Replays of the *same* seq (same burst) are ignored.
-        if (seq == p->last_seq) {
-            p->last_seen_us = now;
-            p->last_rssi_dbm = rssi;
-            return ObserveResult::Ignored;
-        }
+    PeerInfo* p = find_slot(uuid);
+    if (p == nullptr) {
+        p = evict_oldest();
+        p->uuid = uuid;
         p->last_seq = seq;
+        p->prev_seq = 0;
+        p->has_prev = false;
         p->last_seen_us = now;
         p->last_rssi_dbm = rssi;
-        return ObserveResult::NewMessage;
+        p->in_use = true;
+        return ObserveResult::NewPeer;
     }
-    PeerInfo* p = evict_oldest();
-    p->uuid = uuid;
-    p->last_seq = seq;
+
+    // Always refresh liveness/RSSI so the peer stays in the table.
     p->last_seen_us = now;
     p->last_rssi_dbm = rssi;
-    p->in_use = true;
-    return ObserveResult::NewPeer;
+
+    if (seq == p->last_seq) {
+        return ObserveResult::Ignored; // burst replay of the current frame
+    }
+    if (p->has_prev && seq == p->prev_seq) {
+        return ObserveResult::Ignored; // already accepted via SCAN_RESP
+    }
+
+    if (seq_newer(seq, p->last_seq)) {
+        // Forward progress. Demote the old last_seq into prev_seq so a future
+        // SCAN_RESP carrying that seq is deduped.
+        p->prev_seq = p->last_seq;
+        p->has_prev = true;
+        p->last_seq = seq;
+        return ObserveResult::NewMessage;
+    }
+
+    // Older than last_seq. Only treat as a gap-fill if it's newer than what we
+    // already have in prev_seq; otherwise it's an out-of-order replay we'll
+    // ignore.
+    if (!p->has_prev || seq_newer(seq, p->prev_seq)) {
+        p->prev_seq = seq;
+        p->has_prev = true;
+        return ObserveResult::GapFilled;
+    }
+    return ObserveResult::Ignored;
 }
 
 void PeerTable::purge_stale(std::chrono::milliseconds timeout) {
