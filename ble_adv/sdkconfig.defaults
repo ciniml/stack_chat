@@ -1,0 +1,29 @@
+# Bluetooth host stack: NimBLE (BLE-only, smaller than Bluedroid)
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+
+# BLE 5.0 + Extended Advertising
+CONFIG_BT_NIMBLE_EXT_ADV=y
+CONFIG_BT_NIMBLE_50_FEATURE_SUPPORT=y
+CONFIG_BT_NIMBLE_MAX_EXT_ADV_INSTANCES=2
+
+# BLE 5.2 Advertising Coding Selection (exposes primary_phy_opt / secondary_phy_opt
+# fields on ble_gap_ext_adv_params so we can request Coded PHY S=2 explicitly).
+CONFIG_BT_NIMBLE_EXT_ADV_V2=y
+
+# Roles: broadcast + scan only. No connections.
+CONFIG_BT_NIMBLE_ROLE_BROADCASTER=y
+CONFIG_BT_NIMBLE_ROLE_OBSERVER=y
+CONFIG_BT_NIMBLE_ROLE_CENTRAL=n
+CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=n
+
+# Partition table for NVS storage of node UUID
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# Logging
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y
+
+# C++ exceptions disabled (use std::expected instead)
+CONFIG_COMPILER_CXX_EXCEPTIONS=n
+CONFIG_COMPILER_CXX_RTTI=n

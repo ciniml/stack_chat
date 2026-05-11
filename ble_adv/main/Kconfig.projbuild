@@ -1,0 +1,42 @@
+menu "ATOM S3 BLE Adv Encounter Configuration"
+
+config ATOM_LED_GPIO
+    int "WS2812 LED GPIO number"
+    default 35
+
+config ATOM_BUTTON_GPIO
+    int "Button GPIO number"
+    default 41
+
+config ATOM_BUTTON_LONG_PRESS_MS
+    int "Long-press threshold (ms)"
+    default 2000
+
+config ATOM_ADV_INTERVAL_MS
+    int "Heartbeat broadcast interval (ms)"
+    default 5000
+    range 500 60000
+    help
+        How often the node refreshes its advertising payload with a new
+        Heartbeat sequence number while idle.
+
+config ATOM_BURST_DURATION_MS
+    int "Button-press burst duration (ms)"
+    default 3000
+    range 200 30000
+    help
+        After a short button press the node switches its advertising data
+        to a ButtonPress frame and keeps emitting that frame for this many
+        milliseconds before reverting to Heartbeat.
+
+config ATOM_PEER_TABLE_SIZE
+    int "Peer table capacity"
+    default 32
+    range 4 256
+
+config ATOM_PEER_TIMEOUT_MS
+    int "Peer entry timeout (ms)"
+    default 30000
+    range 1000 600000
+
+endmenu
