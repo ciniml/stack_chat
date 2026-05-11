@@ -1,0 +1,43 @@
+# Manifest for the ESP Component Registry (https://components.espressif.com/).
+# The component lives at components/stack_chat/ inside the
+# https://github.com/ciniml/stack_chat repository.
+
+version: "0.1.0"
+description: >-
+  Connection-less BLE encounter chat over BLE 5 Extended Advertising on
+  Coded PHY. Each node persists an 8-byte random UUID, broadcasts short
+  UTF-8 frames (button-press / random chat), and dedupes peers by
+  (uuid, seq). NimBLE host only — no GATT, no provisioner, no pairing.
+
+url: "https://github.com/ciniml/stack_chat"
+repository: "https://github.com/ciniml/stack_chat.git"
+documentation: "https://github.com/ciniml/stack_chat/blob/main/components/stack_chat/README.md"
+issues: "https://github.com/ciniml/stack_chat/issues"
+
+license: "Apache-2.0"
+
+maintainers:
+  - "Kenta IDA <fuga@fugafuga.org>"
+
+tags:
+  - bluetooth
+  - ble
+  - ble-5
+  - extended-advertising
+  - coded-phy
+  - nimble
+  - mesh
+  - swarm
+
+# BLE 5.0 + NimBLE is required, so only chips with a supported BLE 5 LE
+# controller are listed. Tested in this repo on esp32s3; the rest should
+# work but have not been exercised on hardware yet.
+targets:
+  - esp32s3
+  - esp32c3
+  - esp32c6
+  - esp32h2
+
+dependencies:
+  idf:
+    version: ">=5.4"

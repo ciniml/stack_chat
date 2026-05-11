@@ -1,8 +1,10 @@
-# Convenience wrapper around idf.py for the projects in this repo.
+# Convenience wrapper around idf.py for the example project shipped with the
+# stack_chat component.
 #
-# Set PROJECT to choose which subdirectory to build (default: ble_adv).
+# Set PROJECT to choose which example subdirectory to build
+# (default: examples/ble_adv).
 # Example:
-#   make PROJECT=ble_adv build
+#   make PROJECT=examples/ble_adv build
 #   make all                      # build + flash + monitor for PROJECT
 #
 # Usage:
@@ -15,7 +17,7 @@
 #   make erase     # erase entire flash
 #   make fullclean # remove build artifacts
 #   make menuconfig
-#   make format    # apply clang-format to PROJECT/main/*.{cpp,hpp}
+#   make format    # apply clang-format to the component sources + example main
 #   make format-check
 
 SHELL := /bin/bash
@@ -23,7 +25,7 @@ SHELL := /bin/bash
 IDF_PATH ?= $(HOME)/esp-idf/6.0
 PORT     ?= /dev/ttyACM0
 TARGET   ?= esp32s3
-PROJECT  ?= ble_adv
+PROJECT  ?= examples/ble_adv
 
 # Run any idf.py invocation through a single shell so that export.sh and idf.py
 # share the same environment, and cd into the selected project directory.
@@ -65,12 +67,11 @@ reconfigure:
 size:
 	$(IDF) size
 
-# Sources to format: the project's own main/ plus the shared components/ at the
-# repo root. Per-project components/ are also covered if a project ever adds one.
+# Sources to format: the stack_chat component (include/ + src/) plus every
+# example's main/.
 SOURCES_TO_FORMAT = $(wildcard \
-    $(PROJECT)/main/*.cpp $(PROJECT)/main/*.hpp \
-    $(PROJECT)/components/*/*.cpp $(PROJECT)/components/*/*.hpp \
-    components/*/*.cpp components/*/*.hpp)
+    components/*/include/*.hpp components/*/src/*.cpp \
+    examples/*/main/*.cpp examples/*/main/*.hpp)
 
 format:
 	clang-format -i $(SOURCES_TO_FORMAT)
@@ -89,7 +90,7 @@ help:
 	@echo "  clean       - idf.py clean"
 	@echo "  fullclean   - idf.py fullclean"
 	@echo "  menuconfig  - idf.py menuconfig"
-	@echo "  format      - clang-format -i on $(PROJECT)/main sources"
+	@echo "  format      - clang-format -i on stack_chat + $(PROJECT)/main sources"
 	@echo "  format-check"
 	@echo "Variables: IDF_PATH=$(IDF_PATH) PORT=$(PORT) TARGET=$(TARGET) PROJECT=$(PROJECT)"
 

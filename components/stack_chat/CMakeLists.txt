@@ -1,11 +1,9 @@
 idf_component_register(
     SRCS
-        "ble_adv.cpp"
-        "node_id.cpp"
-        "peer_table.cpp"
-    INCLUDE_DIRS "."
-    REQUIRES
-        std_compat
+        "src/ble_adv.cpp"
+        "src/node_id.cpp"
+        "src/peer_table.cpp"
+    INCLUDE_DIRS "include"
     PRIV_REQUIRES
         bt
         nvs_flash
