@@ -40,6 +40,13 @@ bool g_prev_instance_running = false;
 uint8_t g_own_addr_type = BLE_OWN_ADDR_RANDOM;
 TaskHandle_t g_tx_task_handle = nullptr;
 
+// Tunable scheduling parameters. Initialized from Kconfig defaults at startup
+// and can be updated at runtime via BleAdv::set_*. Read with relaxed atomics
+// since each value is independent and we don't need cross-field ordering.
+std::atomic<uint32_t> g_random_min_ms{CONFIG_ATOM_RANDOM_CHAT_MIN_MS};
+std::atomic<uint32_t> g_random_max_ms{CONFIG_ATOM_RANDOM_CHAT_MAX_MS};
+std::atomic<uint32_t> g_peer_timeout_ms{CONFIG_ATOM_PEER_TIMEOUT_MS};
+
 // Rolling history. `g_current_ad` is what kInstCurrent is broadcasting right now.
 // `g_previous_ad` is what we used to broadcast — promoted to kInstPrevious so a
 // receiver who missed our last burst can pick it up here.
@@ -113,9 +120,9 @@ std::string_view pick_random_message() {
 
 // Random delay in microseconds, uniformly in [min_ms, max_ms].
 int64_t random_chat_delay_us() {
-    constexpr uint32_t lo = CONFIG_ATOM_RANDOM_CHAT_MIN_MS;
-    constexpr uint32_t hi = CONFIG_ATOM_RANDOM_CHAT_MAX_MS;
-    constexpr uint32_t span = (hi >= lo) ? (hi - lo) : 0;
+    const uint32_t lo = g_random_min_ms.load(std::memory_order_relaxed);
+    const uint32_t hi = g_random_max_ms.load(std::memory_order_relaxed);
+    const uint32_t span = (hi >= lo) ? (hi - lo) : 0;
     const uint32_t delay_ms = lo + (span == 0 ? 0 : (esp_random() % (span + 1)));
     return static_cast<int64_t>(delay_ms) * 1000;
 }
@@ -326,13 +333,22 @@ int64_t emit_message(MsgType type, std::string_view text, const char* label) {
     return esp_timer_get_time();
 }
 
-void tx_task(void* /*arg*/) {
-    constexpr auto kPeerTimeout = std::chrono::milliseconds(CONFIG_ATOM_PEER_TIMEOUT_MS);
-    constexpr int64_t kPurgePeriodUs = static_cast<int64_t>(CONFIG_ATOM_PEER_TIMEOUT_MS) * 1000 / 2;
+// Current peer-timeout duration as a chrono value. Re-read every time so that
+// API-driven changes take effect on the next purge.
+std::chrono::milliseconds current_peer_timeout() {
+    return std::chrono::milliseconds(g_peer_timeout_ms.load(std::memory_order_relaxed));
+}
 
+// Purge period is half the timeout, so a stale entry can be missed by at most
+// (timeout * 1.5) before being dropped. Re-read along with the timeout.
+int64_t current_purge_period_us() {
+    return static_cast<int64_t>(g_peer_timeout_ms.load(std::memory_order_relaxed)) * 1000 / 2;
+}
+
+void tx_task(void* /*arg*/) {
     int64_t now = esp_timer_get_time();
     int64_t next_random_us = now + random_chat_delay_us();
-    int64_t next_purge_us = now + kPurgePeriodUs;
+    int64_t next_purge_us = now + current_purge_period_us();
     ESP_LOGI(TAG, "next random chat in %lld ms", (next_random_us - now) / 1000);
 
     for (;;) {
@@ -362,10 +378,10 @@ void tx_task(void* /*arg*/) {
 
         if (now >= next_purge_us) {
             if (xSemaphoreTake(g_peer_mutex, portMAX_DELAY) == pdTRUE) {
-                g_peer_table.purge_stale(kPeerTimeout);
+                g_peer_table.purge_stale(current_peer_timeout());
                 xSemaphoreGive(g_peer_mutex);
             }
-            next_purge_us = esp_timer_get_time() + kPurgePeriodUs;
+            next_purge_us = esp_timer_get_time() + current_purge_period_us();
         }
     }
 }
@@ -405,6 +421,49 @@ atom::expected<void, esp_err_t> BleAdv::send_button_press() {
     }
     xSemaphoreGive(g_button_signal);
     return {};
+}
+
+namespace {
+// Validation range matches the Kconfig `range` clauses so runtime overrides
+// behave the same as menuconfig values.
+constexpr uint32_t kMinValidMs = 1;
+constexpr uint32_t kMaxValidMs = 600000;
+
+uint32_t clamp_ms(int64_t v, uint32_t lo = kMinValidMs) {
+    if (v < static_cast<int64_t>(lo)) {
+        return lo;
+    }
+    if (v > static_cast<int64_t>(kMaxValidMs)) {
+        return kMaxValidMs;
+    }
+    return static_cast<uint32_t>(v);
+}
+} // namespace
+
+void BleAdv::set_random_chat_range(std::chrono::milliseconds min, std::chrono::milliseconds max) {
+    uint32_t lo = clamp_ms(min.count());
+    uint32_t hi = clamp_ms(max.count());
+    if (lo > hi) {
+        std::swap(lo, hi);
+    }
+    g_random_min_ms.store(lo, std::memory_order_relaxed);
+    g_random_max_ms.store(hi, std::memory_order_relaxed);
+    ESP_LOGI(TAG, "random chat range set to %u..%u ms", static_cast<unsigned>(lo), static_cast<unsigned>(hi));
+}
+
+std::pair<std::chrono::milliseconds, std::chrono::milliseconds> BleAdv::random_chat_range() const {
+    return {std::chrono::milliseconds(g_random_min_ms.load(std::memory_order_relaxed)),
+            std::chrono::milliseconds(g_random_max_ms.load(std::memory_order_relaxed))};
+}
+
+void BleAdv::set_peer_timeout(std::chrono::milliseconds timeout) {
+    const uint32_t v = clamp_ms(timeout.count(), /*lo=*/1000);
+    g_peer_timeout_ms.store(v, std::memory_order_relaxed);
+    ESP_LOGI(TAG, "peer timeout set to %u ms", static_cast<unsigned>(v));
+}
+
+std::chrono::milliseconds BleAdv::peer_timeout() const {
+    return std::chrono::milliseconds(g_peer_timeout_ms.load(std::memory_order_relaxed));
 }
 
 } // namespace atom::adv

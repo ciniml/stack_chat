@@ -12,7 +12,8 @@ config ATOM_PEER_TIMEOUT_MS
     help
         Drop a peer entry if no advertisement is heard for this long. Should
         be greater than ATOM_RANDOM_CHAT_MAX_MS plus some margin so peers
-        don't disappear during a single quiet interval.
+        don't disappear during a single quiet interval. Used as the boot
+        default; can be overridden at runtime via BleAdv::set_peer_timeout().
 
 config ATOM_RANDOM_CHAT_MIN_MS
     int "Random chat interval minimum (ms)"
@@ -20,6 +21,8 @@ config ATOM_RANDOM_CHAT_MIN_MS
     range 1000 600000
     help
         Lower bound of the random delay between automatic chat messages.
+        Used as the boot default; can be overridden at runtime via
+        BleAdv::set_random_chat_range().
 
 config ATOM_RANDOM_CHAT_MAX_MS
     int "Random chat interval maximum (ms)"
@@ -27,6 +30,7 @@ config ATOM_RANDOM_CHAT_MAX_MS
     range 1000 600000
     help
         Upper bound of the random delay between automatic chat messages.
-        Must be >= ATOM_RANDOM_CHAT_MIN_MS.
+        Must be >= ATOM_RANDOM_CHAT_MIN_MS. Used as the boot default; can
+        be overridden at runtime via BleAdv::set_random_chat_range().
 
 endmenu

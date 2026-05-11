@@ -1,7 +1,9 @@
 #pragma once
 
+#include <chrono>
 #include <functional>
 #include <span>
+#include <utility>
 
 #include "esp_err.h"
 
@@ -29,6 +31,19 @@ public:
 
     // Trigger a button-press burst. Safe to call from any task.
     atom::expected<void, esp_err_t> send_button_press();
+
+    // Random-chat scheduling window. Each scheduled chat picks a uniform random
+    // delay from [min, max] ms. Values are clamped to [1, 600000] ms; if the
+    // caller passes min > max the two get swapped. Takes effect on the next
+    // scheduling decision (the pending wait is not interrupted).
+    void set_random_chat_range(std::chrono::milliseconds min, std::chrono::milliseconds max);
+    std::pair<std::chrono::milliseconds, std::chrono::milliseconds> random_chat_range() const;
+
+    // Peer-entry expiry. Should be >= random_chat_max with some margin so peers
+    // don't disappear during a single quiet interval. Clamped to [1000, 600000] ms.
+    // Takes effect on the next purge cycle.
+    void set_peer_timeout(std::chrono::milliseconds timeout);
+    std::chrono::milliseconds peer_timeout() const;
 
     BleAdv(const BleAdv&) = delete;
     BleAdv& operator=(const BleAdv&) = delete;
