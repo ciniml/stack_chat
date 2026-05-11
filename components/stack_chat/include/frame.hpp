@@ -19,8 +19,8 @@ enum class MsgType : uint8_t {
     // 0x01 was Heartbeat in older builds; left intentionally unused so any
     // stragglers with old firmware are silently ignored (version check is the
     // primary filter though).
-    ButtonPress = 0x02, // user pressed the button
-    RandomChat = 0x03,  // periodic random chatter (also the boot announcement)
+    Hello = 0x02,      // node announces itself to peers (e.g. on user trigger)
+    RandomChat = 0x03, // periodic random chatter (also the boot announcement)
 };
 
 // On-wire layout (multi-byte fields little-endian):
@@ -32,7 +32,7 @@ enum class MsgType : uint8_t {
 //        3     1  Version (0x02)
 //        4     8  NodeUUID
 //       12     4  SeqNum
-//       16     1  MsgType
+//       16     1  MsgType      (0x02 Hello / 0x03 RandomChat)
 //       17     1  TextLen (N)  — 0..kMaxTextLen
 //       18     N  Text bytes   — UTF-8, no terminator
 //

@@ -69,9 +69,8 @@ extern "C" void app_main() {
                              u[4], u[5], u[6], u[7], seq, peer.last_rssi_dbm);
                 }
                 switch (type) {
-                case stack_chat::MsgType::ButtonPress:
-                    ESP_LOGI(TAG,
-                             "rx ButtonPress%s from %02x%02x%02x%02x%02x%02x%02x%02x seq=%u rssi=%d len=%d \"%.*s\"",
+                case stack_chat::MsgType::Hello:
+                    ESP_LOGI(TAG, "rx Hello%s from %02x%02x%02x%02x%02x%02x%02x%02x seq=%u rssi=%d len=%d \"%.*s\"",
                              recovered, u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7], seq, peer.last_rssi_dbm,
                              txt_len, txt_len, txt_ptr);
                     (void)board->blink_once(atom::LedColor::White, 150ms);
@@ -104,9 +103,9 @@ extern "C" void app_main() {
             ESP_LOGW(TAG, "long-press → factory reset");
             (void)node.regenerate_and_restart();
         } else {
-            ESP_LOGI(TAG, "short-press → ButtonPress burst");
+            ESP_LOGI(TAG, "short-press → Hello burst");
             (void)board->blink_once(atom::LedColor::Blue, 80ms);
-            (void)adv.send_button_press();
+            (void)adv.send_hello();
         }
     });
 }

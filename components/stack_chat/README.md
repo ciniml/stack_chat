@@ -24,8 +24,9 @@ ESP-IDF コンポーネントに依存する。同一ファームウェア内で
 - **Coded PHY (long range)** をデフォルト採用 (コントローラが S=2/S=8 を自動選択)
 - **永続 8 バイト NodeUUID** (初回起動時にランダム生成 → NVS 保存)
 - **2 つのアドバタイジング・セット** で 1 フレーム分の冗長送出
-- **メッセージ種別**: `ButtonPress` (ユーザ操作) と `RandomChat` (10〜60 秒のランダム
-  タイマ。実行時に範囲を変更可)
+- **メッセージ種別**: `Hello` (ノードが自身の存在を周囲に通知する。ユーザ操作などを
+  契機にアプリ側から発火) と `RandomChat` (10〜60 秒のランダムタイマ。実行時に
+  範囲を変更可)
 - **ピア毎の重複排除** + シーケンス・ギャップ検出
 - **実行時にタイミング調整可** (C++ setter)
 
@@ -44,7 +45,7 @@ offset  size  field
    3     1   Version   (0x01)
    4     8   NodeUUID
   12     4   SeqNum    (little-endian, push 毎に単調増加)
-  16     1   MsgType   (0x02 ButtonPress / 0x03 RandomChat)
+  16     1   MsgType   (0x02 Hello / 0x03 RandomChat)
   17     1   TextLen   (N, 0..kMaxTextLen)
   18     N   Text      (UTF-8、ヌル終端なし)
 ```
@@ -60,8 +61,8 @@ offset  size  field
 
 ```cpp
 enum class MsgType : uint8_t {
-    ButtonPress = 0x02,
-    RandomChat  = 0x03,
+    Hello      = 0x02, // ノードが自身の存在を周囲に通知
+    RandomChat = 0x03,
 };
 
 inline constexpr size_t kNodeUuidLen = 8;
@@ -138,8 +139,9 @@ public:
     // `.get()` で `BleAdv&` に変換できる。参照先はプログラム終了まで有効。
     static std_compat::expected<std::reference_wrapper<BleAdv>, esp_err_t> init(BleAdvConfig cfg);
 
-    // ButtonPress バーストを 1 回送る。どのタスクからでも呼んで良い。
-    std_compat::expected<void, esp_err_t> send_button_press();
+    // Hello バーストを 1 回送る (ノードが自身の存在を周囲に通知)。
+    // どのタスクからでも呼んで良い。
+    std_compat::expected<void, esp_err_t> send_hello();
 
     // 実行時チューニング。Kconfig 値が起動時のデフォルト。
     void set_random_chat_range(std::chrono::milliseconds min,
@@ -195,8 +197,8 @@ extern "C" void app_main() {
     //    RandomChat 送出と重複排除テーブルの purge を駆動する。
     auto& adv = stack_chat::BleAdv::init(std::move(cfg))->get();
 
-    // 5) (任意) ボタン ISR / アプリ側で ButtonPress バーストをトリガする
-    //    adv.send_button_press();
+    // 5) (任意) ボタン ISR / アプリ側で Hello バーストをトリガする
+    //    adv.send_hello();
 
     // 6) (任意) 実行時にタイミングを調整する
     //    adv.set_random_chat_range(2s, 5s);
@@ -213,14 +215,14 @@ extern "C" void app_main() {
 | 起動 | 呼び出し側 | `BleAdv::init(cfg)` — NimBLE 起動、アドバタイジング・インスタンス 0 で最初の `RandomChat` を送出、スキャン開始 |
 | バックグラウンド | コンポーネント | 既定 10〜60 秒のランダムタイマで新規 `RandomChat` を push、直前フレームはアドバタイジング・インスタンス 1 へ降格 |
 | バックグラウンド | コンポーネント | `peer_timeout / 2` 周期で `purge_stale` を実行し、無音のピアを消す |
-| イベント | 呼び出し側 | `send_button_press()` — 次の push を `ButtonPress` に切り替え、メッセージ表からランダム選択 |
+| イベント | 呼び出し側 | `send_hello()` — 次の push を `Hello` (自己紹介) に切り替え、メッセージ表からランダム選択 |
 | 受信 | コンポーネント | パース成功フレームを `PeerTable::observe` に通し、`on_peer_event` で呼び出し側へ通知 |
 
 ### 送信テキストについて
 
-現状の `ButtonPress` / `RandomChat` は [frame.hpp](frame.hpp) 内の `kMessages`
+現状の `Hello` / `RandomChat` は [frame.hpp](frame.hpp) 内の `kMessages`
 からランダムに 1 件選んで送る。任意テキストを渡す公開 API はまだ無いので、
-必要なら `send_button_press()` のオーバーロードを追加し、`ble_adv.cpp` の
+必要なら `send_hello()` のオーバーロードを追加し、`ble_adv.cpp` の
 `push_adv_data()` まで `std::string_view` を渡すよう拡張する。
 
 ---

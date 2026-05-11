@@ -33,7 +33,7 @@ constexpr uint8_t kInstPrevious = 1; // one-back history; lets receivers recover
 BleAdvConfig g_cfg{};
 PeerTable g_peer_table;
 SemaphoreHandle_t g_peer_mutex = nullptr;
-SemaphoreHandle_t g_button_signal = nullptr;
+SemaphoreHandle_t g_hello_signal = nullptr;
 std::atomic<uint32_t> g_seq = 0;
 std::atomic<bool> g_adv_started = false;
 bool g_prev_instance_running = false;
@@ -363,8 +363,8 @@ void tx_task(void* /*arg*/) {
             wait_ticks = 1;
         }
 
-        if (xSemaphoreTake(g_button_signal, wait_ticks) == pdTRUE) {
-            now = emit_message(MsgType::ButtonPress, pick_random_message(), "ButtonPress");
+        if (xSemaphoreTake(g_hello_signal, wait_ticks) == pdTRUE) {
+            now = emit_message(MsgType::Hello, pick_random_message(), "Hello");
             // Reschedule the random chat so we don't pile two pushes on top of each other.
             next_random_us = now + random_chat_delay_us();
             continue;
@@ -392,8 +392,8 @@ std_compat::expected<std::reference_wrapper<BleAdv>, esp_err_t> BleAdv::init(Ble
     g_cfg = std::move(cfg);
 
     g_peer_mutex = xSemaphoreCreateMutex();
-    g_button_signal = xSemaphoreCreateBinary();
-    if (g_peer_mutex == nullptr || g_button_signal == nullptr) {
+    g_hello_signal = xSemaphoreCreateBinary();
+    if (g_peer_mutex == nullptr || g_hello_signal == nullptr) {
         return std_compat::unexpected(ESP_ERR_NO_MEM);
     }
 
@@ -415,11 +415,11 @@ std_compat::expected<std::reference_wrapper<BleAdv>, esp_err_t> BleAdv::init(Ble
     return std::ref(s_inst);
 }
 
-std_compat::expected<void, esp_err_t> BleAdv::send_button_press() {
-    if (g_button_signal == nullptr) {
+std_compat::expected<void, esp_err_t> BleAdv::send_hello() {
+    if (g_hello_signal == nullptr) {
         return std_compat::unexpected(ESP_ERR_INVALID_STATE);
     }
-    xSemaphoreGive(g_button_signal);
+    xSemaphoreGive(g_hello_signal);
     return {};
 }
 

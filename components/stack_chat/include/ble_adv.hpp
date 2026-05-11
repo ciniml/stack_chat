@@ -34,8 +34,9 @@ public:
     // the underlying object stays valid for the lifetime of the program.
     static std_compat::expected<std::reference_wrapper<BleAdv>, esp_err_t> init(BleAdvConfig cfg);
 
-    // Trigger a button-press burst. Safe to call from any task.
-    std_compat::expected<void, esp_err_t> send_button_press();
+    // Trigger one `Hello` burst — a node-self-announcement to nearby peers.
+    // Safe to call from any task.
+    std_compat::expected<void, esp_err_t> send_hello();
 
     // Random-chat scheduling window. Each scheduled chat picks a uniform random
     // delay from [min, max] ms. Values are clamped to [1, 600000] ms; if the

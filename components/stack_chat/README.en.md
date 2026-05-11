@@ -24,8 +24,9 @@ build in the same firmware.
 - **Coded PHY by default** (long range, controller picks S=2 or S=8)
 - **Persistent 8-byte NodeUUID** (random on first boot, stored in NVS)
 - **Two adv sets** for one-frame redundancy
-- **Event types**: `ButtonPress` (user-triggered) and `RandomChat` (10–60 s
-  random timer at boot, runtime-tunable)
+- **Event types**: `Hello` (a node announces itself to peers; fired by the
+  application, e.g. on a user button press) and `RandomChat` (10–60 s random
+  timer at boot, runtime-tunable)
 - **Per-peer dedup** with sequence-number gap detection
 - **Runtime tuning** of timing parameters via C++ setters
 
@@ -43,7 +44,7 @@ offset  size  field
    3     1   Version   (0x01)
    4     8   NodeUUID
   12     4   SeqNum    (little-endian, monotonic per push)
-  16     1   MsgType   (0x02 ButtonPress / 0x03 RandomChat)
+  16     1   MsgType   (0x02 Hello / 0x03 RandomChat)
   17     1   TextLen   (N, 0..kMaxTextLen)
   18     N   Text      (UTF-8, no terminator)
 ```
@@ -59,8 +60,8 @@ AUX_ADV_IND limit.
 
 ```cpp
 enum class MsgType : uint8_t {
-    ButtonPress = 0x02,
-    RandomChat  = 0x03,
+    Hello      = 0x02, // a node announces itself to nearby peers
+    RandomChat = 0x03,
 };
 
 inline constexpr size_t kNodeUuidLen = 8;
@@ -138,8 +139,8 @@ public:
     // the program.
     static std_compat::expected<std::reference_wrapper<BleAdv>, esp_err_t> init(BleAdvConfig cfg);
 
-    // Trigger one ButtonPress burst. Safe to call from any task.
-    std_compat::expected<void, esp_err_t> send_button_press();
+    // Trigger one Hello burst (node self-announcement). Safe to call from any task.
+    std_compat::expected<void, esp_err_t> send_hello();
 
     // Runtime tuning. Kconfig values are used as boot defaults.
     void set_random_chat_range(std::chrono::milliseconds min,
@@ -195,9 +196,9 @@ extern "C" void app_main() {
     //    schedules RandomChat sends and drives the dedup table purge.
     auto& adv = stack_chat::BleAdv::init(std::move(cfg))->get();
 
-    // 5) Optional: trigger a ButtonPress burst on demand from your button ISR
+    // 5) Optional: trigger a Hello burst on demand from your button ISR
     //    / app code.
-    //    adv.send_button_press();
+    //    adv.send_hello();
 
     // 6) Optional: tighten or relax timing at runtime.
     //    adv.set_random_chat_range(2s, 5s);
@@ -214,15 +215,15 @@ extern "C" void app_main() {
 | Boot | caller | `BleAdv::init(cfg)` — brings up NimBLE, starts adv instance 0 with an initial `RandomChat`, starts the scan |
 | Background | component | random timer fires at 10–60 s (default) → push a fresh `RandomChat` frame, rotating the previous one onto adv instance 1 |
 | Background | component | `purge_stale` runs every `peer_timeout / 2` to drop silent peers |
-| Event | caller | `send_button_press()` — switches the next push to `ButtonPress`, picks a random pre-canned text |
+| Event | caller | `send_hello()` — switches the next push to `Hello` (self-announcement), picks a random pre-canned text |
 | RX | component | every parsed frame goes through `PeerTable::observe` → `on_peer_event` |
 
 ### Frame text
 
 The sender currently picks a random pre-canned message from `kMessages` in
-[frame.hpp](frame.hpp) for both `ButtonPress` and `RandomChat`. There is no
-public API yet to inject a custom text; if you want one, add an overload of
-`send_button_press()` taking a `std::string_view` and wire it through
+[frame.hpp](frame.hpp) for both `Hello` and `RandomChat`. There is no public
+API yet to inject a custom text; if you want one, add an overload of
+`send_hello()` taking a `std::string_view` and wire it through
 `push_adv_data()` in `ble_adv.cpp`.
 
 ---
