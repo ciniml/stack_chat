@@ -46,8 +46,8 @@ extern "C" void app_main() {
         ESP_LOGE(TAG, "NodeId init failed: %d", node_r.error());
         return;
     }
-    stack_chat::NodeId* node = *node_r;
-    log_uuid("local uuid", node->uuid());
+    stack_chat::NodeId& node = node_r->get();
+    log_uuid("local uuid", node.uuid());
 
     stack_chat::BleAdvConfig cfg{
         .node_uuid = stack_chat::NodeUuid{},
@@ -88,25 +88,25 @@ extern "C" void app_main() {
                 }
             },
     };
-    std::copy(node->uuid().begin(), node->uuid().end(), cfg.node_uuid.begin());
+    std::copy(node.uuid().begin(), node.uuid().end(), cfg.node_uuid.begin());
 
     auto adv_r = stack_chat::BleAdv::init(std::move(cfg));
     if (!adv_r) {
         ESP_LOGE(TAG, "BleAdv init failed: %d", adv_r.error());
         return;
     }
-    stack_chat::BleAdv* adv = *adv_r;
+    stack_chat::BleAdv& adv = adv_r->get();
 
     (void)board->set_led(atom::LedColor::Off);
 
-    board->set_button_callback([adv, node, board](atom::ButtonEvent e) {
+    board->set_button_callback([&adv, &node, board](atom::ButtonEvent e) {
         if (e == atom::ButtonEvent::LongPress) {
             ESP_LOGW(TAG, "long-press → factory reset");
-            (void)node->regenerate_and_restart();
+            (void)node.regenerate_and_restart();
         } else {
             ESP_LOGI(TAG, "short-press → ButtonPress burst");
             (void)board->blink_once(atom::LedColor::Blue, 80ms);
-            (void)adv->send_button_press();
+            (void)adv.send_button_press();
         }
     });
 }

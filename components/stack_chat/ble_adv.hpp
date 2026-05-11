@@ -8,6 +8,8 @@
 #include "esp_err.h"
 
 #include "expected.hpp"
+// std::reference_wrapper for the return type of init().
+// (`<functional>` already pulled in above for std::function.)
 #include "frame.hpp"
 #include "node_id.hpp"
 #include "peer_table.hpp"
@@ -27,7 +29,10 @@ struct BleAdvConfig {
 
 class BleAdv {
 public:
-    static std_compat::expected<BleAdv*, esp_err_t> init(BleAdvConfig cfg);
+    // On success, returns a std::reference_wrapper to the process-wide
+    // singleton. Use .get() (or implicit conversion) to obtain a BleAdv&;
+    // the underlying object stays valid for the lifetime of the program.
+    static std_compat::expected<std::reference_wrapper<BleAdv>, esp_err_t> init(BleAdvConfig cfg);
 
     // Trigger a button-press burst. Safe to call from any task.
     std_compat::expected<void, esp_err_t> send_button_press();

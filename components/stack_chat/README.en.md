@@ -76,7 +76,10 @@ class NodeId {
 public:
     // Loads the UUID from NVS namespace "stack_chat", key "node_uuid", or
     // generates a fresh 8-byte random one on first call and persists it.
-    static std_compat::expected<NodeId*, esp_err_t> instance();
+    // On success returns a std::reference_wrapper to the process-wide
+    // singleton (std::expected can't hold a bare T& by standard), use .get()
+    // to obtain a NodeId&. Valid for the lifetime of the program.
+    static std_compat::expected<std::reference_wrapper<NodeId>, esp_err_t> instance();
 
     std::span<const uint8_t, kNodeUuidLen> uuid() const;
 
@@ -130,7 +133,10 @@ struct BleAdvConfig {
 
 class BleAdv {
 public:
-    static std_compat::expected<BleAdv*, esp_err_t> init(BleAdvConfig cfg);
+    // On success returns a std::reference_wrapper to the process-wide
+    // singleton; use .get() to obtain a BleAdv&. Valid for the lifetime of
+    // the program.
+    static std_compat::expected<std::reference_wrapper<BleAdv>, esp_err_t> init(BleAdvConfig cfg);
 
     // Trigger one ButtonPress burst. Safe to call from any task.
     std_compat::expected<void, esp_err_t> send_button_press();
@@ -166,12 +172,12 @@ extern "C" void app_main() {
     ESP_ERROR_CHECK(nvs_flash_init());
 
     // 2) Load or generate the persistent 8-byte UUID.
-    auto* node = stack_chat::NodeId::instance().value();  // assume success here
-    ESP_LOGI("APP", "uuid=%02x%02x...", node->uuid()[0], node->uuid()[1]);
+    auto& node = stack_chat::NodeId::instance()->get();  // assume success here
+    ESP_LOGI("APP", "uuid=%02x%02x...", node.uuid()[0], node.uuid()[1]);
 
     // 3) Configure the chat instance.
     stack_chat::BleAdvConfig cfg;
-    std::copy(node->uuid().begin(), node->uuid().end(), cfg.node_uuid.begin());
+    std::copy(node.uuid().begin(), node.uuid().end(), cfg.node_uuid.begin());
     cfg.on_peer_event = [](const stack_chat::PeerInfo&        peer,
                            stack_chat::MsgType                type,
                            std::span<const uint8_t>           text,
@@ -187,15 +193,15 @@ extern "C" void app_main() {
 
     // 4) Start advertising + scanning. Spawns an internal FreeRTOS task that
     //    schedules RandomChat sends and drives the dedup table purge.
-    auto* adv = stack_chat::BleAdv::init(std::move(cfg)).value();
+    auto& adv = stack_chat::BleAdv::init(std::move(cfg))->get();
 
     // 5) Optional: trigger a ButtonPress burst on demand from your button ISR
     //    / app code.
-    //    adv->send_button_press();
+    //    adv.send_button_press();
 
     // 6) Optional: tighten or relax timing at runtime.
-    //    adv->set_random_chat_range(2s, 5s);
-    //    adv->set_peer_timeout(30s);
+    //    adv.set_random_chat_range(2s, 5s);
+    //    adv.set_peer_timeout(30s);
 }
 ```
 

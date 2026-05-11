@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <span>
 
 #include "esp_err.h"
@@ -15,7 +16,10 @@ using NodeUuid = std::array<uint8_t, kNodeUuidLen>;
 
 class NodeId {
 public:
-    static std_compat::expected<NodeId*, esp_err_t> instance();
+    // On success, returns a std::reference_wrapper to the process-wide
+    // singleton. Use .get() (or implicit conversion) to obtain a NodeId&;
+    // the underlying object stays valid for the lifetime of the program.
+    static std_compat::expected<std::reference_wrapper<NodeId>, esp_err_t> instance();
 
     std::span<const uint8_t, kNodeUuidLen> uuid() const;
 

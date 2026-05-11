@@ -14,17 +14,17 @@ constexpr const char* kNsName = "stack_chat";
 constexpr const char* kKeyUuid = "node_uuid";
 } // namespace
 
-std_compat::expected<NodeId*, esp_err_t> NodeId::instance() {
+std_compat::expected<std::reference_wrapper<NodeId>, esp_err_t> NodeId::instance() {
     static NodeId s_inst;
     static bool s_loaded = false;
     if (s_loaded) {
-        return &s_inst;
+        return std::ref(s_inst);
     }
     if (auto r = s_inst.load_or_generate(); !r) {
         return std_compat::unexpected(r.error());
     }
     s_loaded = true;
-    return &s_inst;
+    return std::ref(s_inst);
 }
 
 std::span<const uint8_t, kNodeUuidLen> NodeId::uuid() const {

@@ -388,7 +388,7 @@ void tx_task(void* /*arg*/) {
 
 } // namespace
 
-std_compat::expected<BleAdv*, esp_err_t> BleAdv::init(BleAdvConfig cfg) {
+std_compat::expected<std::reference_wrapper<BleAdv>, esp_err_t> BleAdv::init(BleAdvConfig cfg) {
     g_cfg = std::move(cfg);
 
     g_peer_mutex = xSemaphoreCreateMutex();
@@ -412,7 +412,7 @@ std_compat::expected<BleAdv*, esp_err_t> BleAdv::init(BleAdvConfig cfg) {
     }
 
     static BleAdv s_inst;
-    return &s_inst;
+    return std::ref(s_inst);
 }
 
 std_compat::expected<void, esp_err_t> BleAdv::send_button_press() {
