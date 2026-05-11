@@ -1,11 +1,11 @@
 #pragma once
 
-#include <expected>
 #include <functional>
 #include <span>
 
 #include "esp_err.h"
 
+#include "expected.hpp"
 #include "frame.hpp"
 #include "node_id.hpp"
 #include "peer_table.hpp"
@@ -25,10 +25,10 @@ struct BleAdvConfig {
 
 class BleAdv {
 public:
-    static std::expected<BleAdv*, esp_err_t> init(BleAdvConfig cfg);
+    static atom::expected<BleAdv*, esp_err_t> init(BleAdvConfig cfg);
 
     // Trigger a button-press burst. Safe to call from any task.
-    std::expected<void, esp_err_t> send_button_press();
+    atom::expected<void, esp_err_t> send_button_press();
 
     BleAdv(const BleAdv&) = delete;
     BleAdv& operator=(const BleAdv&) = delete;

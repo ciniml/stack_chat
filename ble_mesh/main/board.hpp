@@ -2,7 +2,7 @@
 
 #include <chrono>
 #include <cstdint>
-#include <expected>
+#include "expected.hpp"
 #include <functional>
 
 #include "esp_err.h"
@@ -27,10 +27,10 @@ using ButtonCallback = std::function<void(ButtonEvent)>;
 
 class Board {
 public:
-    static std::expected<Board*, esp_err_t> instance();
+    static atom::expected<Board*, esp_err_t> instance();
 
-    std::expected<void, esp_err_t> set_led(LedColor color);
-    std::expected<void, esp_err_t> blink_once(LedColor color, std::chrono::milliseconds duration);
+    atom::expected<void, esp_err_t> set_led(LedColor color);
+    atom::expected<void, esp_err_t> blink_once(LedColor color, std::chrono::milliseconds duration);
 
     void set_button_callback(ButtonCallback cb);
 
@@ -39,7 +39,7 @@ public:
 
 private:
     Board() = default;
-    std::expected<void, esp_err_t> init();
+    atom::expected<void, esp_err_t> init();
 
     static void button_task(void* arg);
 };

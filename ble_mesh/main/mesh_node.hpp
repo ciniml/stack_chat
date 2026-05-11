@@ -1,7 +1,7 @@
 #pragma once
 
 #include <cstdint>
-#include <expected>
+#include "expected.hpp"
 #include <functional>
 #include <span>
 
@@ -17,9 +17,9 @@ struct InitConfig {
     std::function<void(uint8_t)> on_onoff_changed;
 };
 
-std::expected<void, esp_err_t> init(InitConfig cfg);
-std::expected<void, esp_err_t> publish_vendor(std::span<const uint8_t> payload);
-std::expected<void, esp_err_t> factory_reset();
+atom::expected<void, esp_err_t> init(InitConfig cfg);
+atom::expected<void, esp_err_t> publish_vendor(std::span<const uint8_t> payload);
+atom::expected<void, esp_err_t> factory_reset();
 uint16_t primary_address();
 
 } // namespace atom::mesh

@@ -55,15 +55,15 @@ void VendorModel::set_receive_callback(VendorReceiveCallback cb) {
     m_cb = std::move(cb);
 }
 
-std::expected<void, esp_err_t> VendorModel::publish(std::span<const uint8_t> payload) {
+atom::expected<void, esp_err_t> VendorModel::publish(std::span<const uint8_t> payload) {
     if (payload.size() > kVendorPayloadMax) {
-        return std::unexpected(ESP_ERR_INVALID_SIZE);
+        return atom::unexpected(ESP_ERR_INVALID_SIZE);
     }
     esp_err_t err = esp_ble_mesh_model_publish(client_model_ptr(), kOpcodeSend, static_cast<uint16_t>(payload.size()),
                                                const_cast<uint8_t*>(payload.data()), ROLE_NODE);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "publish failed: %d", err);
-        return std::unexpected(err);
+        return atom::unexpected(err);
     }
     return {};
 }
