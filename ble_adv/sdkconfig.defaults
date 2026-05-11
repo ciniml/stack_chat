@@ -7,9 +7,12 @@ CONFIG_BT_NIMBLE_EXT_ADV=y
 CONFIG_BT_NIMBLE_50_FEATURE_SUPPORT=y
 CONFIG_BT_NIMBLE_MAX_EXT_ADV_INSTANCES=2
 
-# BLE 5.2 Advertising Coding Selection (exposes primary_phy_opt / secondary_phy_opt
-# fields on ble_gap_ext_adv_params so we can request Coded PHY S=2 explicitly).
-CONFIG_BT_NIMBLE_EXT_ADV_V2=y
+# NOTE: BLE 5.2 "Advertising Coding Selection" (LE Set Extended Advertising
+# Parameters V2 HCI command) is *not* supported by the ESP32-S3 BLE controller
+# in ESP-IDF 6.0. Enabling CONFIG_BT_NIMBLE_EXT_ADV_V2 and setting non-zero
+# primary_phy_opt/secondary_phy_opt causes ble_gap_ext_adv_configure() to fail
+# with BLE_HS_EINVAL (rc=3). Leave EXT_ADV_V2 disabled; the controller uses its
+# Coded PHY default (typically S=8 = longest range).
 
 # Roles: broadcast + scan only. No connections.
 CONFIG_BT_NIMBLE_ROLE_BROADCASTER=y

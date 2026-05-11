@@ -5,6 +5,7 @@
 #include <cstring>
 #include <optional>
 #include <span>
+#include <string_view>
 
 #include "node_id.hpp"
 
@@ -15,9 +16,24 @@ inline constexpr uint8_t kMagic = 0xA7;
 inline constexpr uint8_t kVersion = 0x01;
 
 enum class MsgType : uint8_t {
-    Heartbeat = 0x01,
-    ButtonPress = 0x02,
+    Heartbeat = 0x01,   // periodic presence beacon, no payload
+    ButtonPress = 0x02, // user pressed the button; flags = msg_id (see kMessages)
+    RandomChat = 0x03,  // periodic random chatter; flags = msg_id
 };
+
+// Catalog of canned messages every node knows. The wire carries only the
+// 1-byte index (Frame::flags); the receiver looks the text up locally.
+inline constexpr std::array<std::string_view, 8> kMessages = {
+    "Hello!", "Beep beep", "Ping?", "Howdy", "Wassup", "How are you?", "Cheers", "Have a nice day",
+};
+inline constexpr uint8_t kMessageCount = static_cast<uint8_t>(kMessages.size());
+
+inline std::string_view message_text(uint8_t msg_id) {
+    if (msg_id >= kMessageCount) {
+        return std::string_view{"<unknown>"};
+    }
+    return kMessages[msg_id];
+}
 
 // On-air manufacturer-specific payload (18 bytes).
 struct Frame {

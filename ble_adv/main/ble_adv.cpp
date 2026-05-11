@@ -1,9 +1,11 @@
 #include "ble_adv.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 
 #include "esp_log.h"
+#include "esp_random.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -36,7 +38,7 @@ std::atomic<bool> g_adv_started = false;
 uint8_t g_own_addr_type = BLE_OWN_ADDR_RANDOM;
 TaskHandle_t g_tx_task_handle = nullptr;
 
-Frame build_frame(MsgType type) {
+Frame build_frame(MsgType type, uint8_t flags) {
     Frame f{
         .company_id = kCompanyId,
         .magic = kMagic,
@@ -44,13 +46,13 @@ Frame build_frame(MsgType type) {
         .uuid = g_cfg.node_uuid,
         .seq = g_seq.fetch_add(1, std::memory_order_relaxed) + 1,
         .type = type,
-        .flags = 0,
+        .flags = flags,
     };
     return f;
 }
 
-std::expected<void, esp_err_t> push_adv_data(MsgType type) {
-    auto ad = pack_ad(build_frame(type));
+std::expected<void, esp_err_t> push_adv_data(MsgType type, uint8_t flags = 0) {
+    auto ad = pack_ad(build_frame(type, flags));
     struct os_mbuf* m = os_msys_get_pkthdr(ad.size(), 0);
     if (m == nullptr) {
         ESP_LOGE(TAG, "os_msys_get_pkthdr failed");
@@ -66,6 +68,19 @@ std::expected<void, esp_err_t> push_adv_data(MsgType type) {
         return std::unexpected(ESP_FAIL);
     }
     return {};
+}
+
+uint8_t pick_random_msg_id() {
+    return static_cast<uint8_t>(esp_random() % kMessageCount);
+}
+
+// Random delay in microseconds, uniformly in [min_ms, max_ms].
+int64_t random_chat_delay_us() {
+    constexpr uint32_t lo = CONFIG_ATOM_RANDOM_CHAT_MIN_MS;
+    constexpr uint32_t hi = CONFIG_ATOM_RANDOM_CHAT_MAX_MS;
+    constexpr uint32_t span = (hi >= lo) ? (hi - lo) : 0;
+    const uint32_t delay_ms = lo + (span == 0 ? 0 : (esp_random() % (span + 1)));
+    return static_cast<int64_t>(delay_ms) * 1000;
 }
 
 // Walks AD entries looking for Manufacturer-Specific Data (0xFF) with our CID.
@@ -125,7 +140,7 @@ int gap_event_cb(struct ble_gap_event* event, void* /*arg*/) {
     }
 
     if (g_cfg.on_peer_event) {
-        g_cfg.on_peer_event(snapshot, f.type, result);
+        g_cfg.on_peer_event(snapshot, f.type, f.flags, result);
     }
     return 0;
 }
@@ -171,11 +186,10 @@ void start_ext_adv() {
     params.itvl_min = 320;
     params.itvl_max = 320;
 
-#if CONFIG_BT_NIMBLE_EXT_ADV_V2
-    // Prefer Coded PHY S=2 (500 kbps, ~2x range vs 1M, lower airtime than S=8).
-    params.primary_phy_opt = BLE_HCI_LE_PHY_CODED_S2_PREF;
-    params.secondary_phy_opt = BLE_HCI_LE_PHY_CODED_S2_PREF;
-#endif
+    // S=2 vs S=8 selection requires the BLE 5.2 "Advertising Coding Selection"
+    // feature (HCI LE Set Ext Adv Params V2), which the ESP32-S3 controller in
+    // IDF 6.0 does not implement. Leave phy_opt at 0; controller picks default
+    // coding (typically S=8 for maximum range).
 
     int rc = ble_gap_ext_adv_configure(kAdvInstance, &params, /*selected_tx_power=*/nullptr, gap_event_cb, nullptr);
     if (rc != 0) {
@@ -233,34 +247,73 @@ extern "C" void nimble_host_task(void* /*param*/) {
     nimble_port_freertos_deinit();
 }
 
-void tx_task(void* /*arg*/) {
-    constexpr TickType_t kHeartbeatTicks = pdMS_TO_TICKS(CONFIG_ATOM_ADV_INTERVAL_MS);
+// Burst the given message frame, then restore Heartbeat. Returns the time at
+// which the burst finished (esp_timer_get_time() reading).
+int64_t emit_burst(MsgType type, uint8_t msg_id, const char* label) {
     constexpr TickType_t kBurstTicks = pdMS_TO_TICKS(CONFIG_ATOM_BURST_DURATION_MS);
+    if (g_adv_started.load(std::memory_order_acquire)) {
+        (void)push_adv_data(type, msg_id);
+        const auto txt = message_text(msg_id);
+        ESP_LOGI(TAG, "%s burst id=%u \"%.*s\"", label, msg_id, static_cast<int>(txt.size()), txt.data());
+    }
+    vTaskDelay(kBurstTicks);
+    if (g_adv_started.load(std::memory_order_acquire)) {
+        (void)push_adv_data(MsgType::Heartbeat);
+    }
+    return esp_timer_get_time();
+}
+
+void tx_task(void* /*arg*/) {
+    constexpr int64_t kHeartbeatPeriodUs = static_cast<int64_t>(CONFIG_ATOM_ADV_INTERVAL_MS) * 1000;
     constexpr auto kPeerTimeout = std::chrono::milliseconds(CONFIG_ATOM_PEER_TIMEOUT_MS);
+    constexpr int64_t kPurgePeriodUs = kHeartbeatPeriodUs;
+
+    int64_t now = esp_timer_get_time();
+    int64_t next_heartbeat_us = now + kHeartbeatPeriodUs;
+    int64_t next_random_us = now + random_chat_delay_us();
+    int64_t next_purge_us = now + kPurgePeriodUs;
+    ESP_LOGI(TAG, "first random chat in %lld ms", (next_random_us - now) / 1000);
 
     for (;;) {
-        // Block until either a button-press signal or the heartbeat timer fires.
-        if (xSemaphoreTake(g_button_signal, kHeartbeatTicks) == pdTRUE) {
-            // Button press: switch to ButtonPress frame, hold for the burst duration.
-            if (g_adv_started.load(std::memory_order_acquire)) {
-                (void)push_adv_data(MsgType::ButtonPress);
-                ESP_LOGI(TAG, "burst start (ButtonPress)");
-            }
-            vTaskDelay(kBurstTicks);
-            if (g_adv_started.load(std::memory_order_acquire)) {
-                (void)push_adv_data(MsgType::Heartbeat);
-                ESP_LOGI(TAG, "burst end → Heartbeat");
-            }
-        } else {
-            // Heartbeat tick: bump seq and refresh data.
-            if (g_adv_started.load(std::memory_order_acquire)) {
-                (void)push_adv_data(MsgType::Heartbeat);
-            }
+        now = esp_timer_get_time();
+        const int64_t next_us = std::min({next_heartbeat_us, next_random_us, next_purge_us});
+        int64_t wait_us = next_us - now;
+        if (wait_us < 0) {
+            wait_us = 0;
+        }
+        TickType_t wait_ticks = pdMS_TO_TICKS(wait_us / 1000);
+        if (wait_ticks == 0 && wait_us > 0) {
+            wait_ticks = 1;
         }
 
-        if (xSemaphoreTake(g_peer_mutex, portMAX_DELAY) == pdTRUE) {
-            g_peer_table.purge_stale(kPeerTimeout);
-            xSemaphoreGive(g_peer_mutex);
+        if (xSemaphoreTake(g_button_signal, wait_ticks) == pdTRUE) {
+            const uint8_t msg_id = pick_random_msg_id();
+            now = emit_burst(MsgType::ButtonPress, msg_id, "ButtonPress");
+            // Reschedule the random chat so we don't pile two bursts on top of each other.
+            next_random_us = now + random_chat_delay_us();
+            next_heartbeat_us = now + kHeartbeatPeriodUs;
+            continue;
+        }
+
+        now = esp_timer_get_time();
+        if (now >= next_random_us) {
+            const uint8_t msg_id = pick_random_msg_id();
+            now = emit_burst(MsgType::RandomChat, msg_id, "RandomChat");
+            next_random_us = now + random_chat_delay_us();
+            next_heartbeat_us = now + kHeartbeatPeriodUs;
+        } else if (now >= next_heartbeat_us) {
+            if (g_adv_started.load(std::memory_order_acquire)) {
+                (void)push_adv_data(MsgType::Heartbeat);
+            }
+            next_heartbeat_us = esp_timer_get_time() + kHeartbeatPeriodUs;
+        }
+
+        if (now >= next_purge_us) {
+            if (xSemaphoreTake(g_peer_mutex, portMAX_DELAY) == pdTRUE) {
+                g_peer_table.purge_stale(kPeerTimeout);
+                xSemaphoreGive(g_peer_mutex);
+            }
+            next_purge_us = esp_timer_get_time() + kPurgePeriodUs;
         }
     }
 }

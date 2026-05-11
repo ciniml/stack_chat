@@ -12,7 +12,10 @@
 
 namespace atom::adv {
 
-using PeerEventCallback = std::function<void(const PeerInfo& peer, MsgType type, PeerTable::ObserveResult)>;
+// Receiver callback. `flags` carries the Frame.flags byte from the wire, which
+// holds the message-table index (msg_id) for ButtonPress / RandomChat frames.
+using PeerEventCallback =
+    std::function<void(const PeerInfo& peer, MsgType type, uint8_t flags, PeerTable::ObserveResult)>;
 
 struct BleAdvConfig {
     NodeUuid node_uuid;

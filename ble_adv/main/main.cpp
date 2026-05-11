@@ -5,6 +5,7 @@
 
 #include "ble_adv.hpp"
 #include "board.hpp"
+#include "frame.hpp"
 #include "node_id.hpp"
 
 using namespace std::chrono_literals;
@@ -51,18 +52,38 @@ extern "C" void app_main() {
     atom::adv::BleAdvConfig cfg{
         .node_uuid = atom::adv::NodeUuid{},
         .on_peer_event =
-            [board](const atom::adv::PeerInfo& peer, atom::adv::MsgType type,
+            [board](const atom::adv::PeerInfo& peer, atom::adv::MsgType type, uint8_t flags,
                     atom::adv::PeerTable::ObserveResult result) {
                 using R = atom::adv::PeerTable::ObserveResult;
-                if (type == atom::adv::MsgType::ButtonPress && result != R::Ignored) {
-                    ESP_LOGI(TAG, "remote button press from %02x%02x%02x%02x%02x%02x%02x%02x rssi=%d", peer.uuid[0],
-                             peer.uuid[1], peer.uuid[2], peer.uuid[3], peer.uuid[4], peer.uuid[5], peer.uuid[6],
-                             peer.uuid[7], peer.last_rssi_dbm);
+                if (result == R::Ignored) {
+                    return; // duplicate of a frame we already accepted
+                }
+                const auto& u = peer.uuid;
+                switch (type) {
+                case atom::adv::MsgType::ButtonPress: {
+                    const auto txt = atom::adv::message_text(flags);
+                    ESP_LOGI(TAG, "rx ButtonPress from %02x%02x%02x%02x%02x%02x%02x%02x rssi=%d \"%.*s\"", u[0], u[1],
+                             u[2], u[3], u[4], u[5], u[6], u[7], peer.last_rssi_dbm, static_cast<int>(txt.size()),
+                             txt.data());
                     (void)board->blink_once(atom::LedColor::White, 150ms);
-                } else if (type == atom::adv::MsgType::Heartbeat && result == R::NewPeer) {
-                    ESP_LOGI(TAG, "new peer %02x%02x%02x%02x%02x%02x%02x%02x rssi=%d", peer.uuid[0], peer.uuid[1],
-                             peer.uuid[2], peer.uuid[3], peer.uuid[4], peer.uuid[5], peer.uuid[6], peer.uuid[7],
-                             peer.last_rssi_dbm);
+                    break;
+                }
+                case atom::adv::MsgType::RandomChat: {
+                    const auto txt = atom::adv::message_text(flags);
+                    ESP_LOGI(TAG, "rx RandomChat from %02x%02x%02x%02x%02x%02x%02x%02x rssi=%d \"%.*s\"", u[0], u[1],
+                             u[2], u[3], u[4], u[5], u[6], u[7], peer.last_rssi_dbm, static_cast<int>(txt.size()),
+                             txt.data());
+                    (void)board->blink_once(atom::LedColor::Yellow, 150ms);
+                    break;
+                }
+                case atom::adv::MsgType::Heartbeat:
+                    if (result == R::NewPeer) {
+                        ESP_LOGI(TAG, "new peer %02x%02x%02x%02x%02x%02x%02x%02x rssi=%d", u[0], u[1], u[2], u[3], u[4],
+                                 u[5], u[6], u[7], peer.last_rssi_dbm);
+                    }
+                    break;
+                default:
+                    break;
                 }
             },
     };
@@ -82,7 +103,7 @@ extern "C" void app_main() {
             ESP_LOGW(TAG, "long-press → factory reset");
             (void)node->regenerate_and_restart();
         } else {
-            ESP_LOGI(TAG, "short-press → vendor burst");
+            ESP_LOGI(TAG, "short-press → ButtonPress burst");
             (void)board->blink_once(atom::LedColor::Blue, 80ms);
             (void)adv->send_button_press();
         }
